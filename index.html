@@ -1,0 +1,3650 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NEON SNAKE // 貪吃蛇 — Phaser × PixiJS</title>
+
+  <!-- Google Fonts: 極簡科技感字體組合 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Phaser 3 (負責遊戲架構、場景生命週期、固定步長邏輯與輸入管理) -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+
+  <!-- PixiJS 7 Legacy (負責高效渲染、發光特效、粒子系統與轉場動畫；含 Canvas 備援) -->
+  <script src="https://cdn.jsdelivr.net/npm/pixi.js-legacy@7.4.3/dist/pixi-legacy.min.js"></script>
+
+  <!-- Tone.js (負責科技感程序化合成音效，無需外部音檔) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.9/Tone.js"></script>
+
+  <style>
+    :root {
+      --bg-deep: #050914;
+      --bg-surface: rgba(11, 18, 36, 0.78);
+      --border-subtle: rgba(56, 189, 248, 0.18);
+      --border-glow: rgba(0, 245, 212, 0.42);
+      --accent-cyan: #00f5d4;
+      --accent-blue: #38bdf8;
+      --accent-pink: #ff2e7e;
+      --accent-amber: #fbbf24;
+      --text-primary: #e6f1ff;
+      --text-muted: #7c93b5;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-deep);
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(0, 194, 255, 0.14) 0%, transparent 52%),
+        radial-gradient(circle at 12% 85%, rgba(99, 102, 241, 0.12) 0%, transparent 45%),
+        radial-gradient(circle at 88% 82%, rgba(255, 46, 126, 0.08) 0%, transparent 42%);
+      color: var(--text-primary);
+      font-family: 'Space Grotesk', 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+      overscroll-behavior: none;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 背景極微細網格與掃描線氛圍 */
+    .cyber-backdrop {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.85) 20%, transparent 80%);
+      -webkit-mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.85) 20%, transparent 80%);
+      z-index: 0;
+    }
+
+    /* 遊戲舞台：依視窗自動計算最大正方形尺寸，不超出螢幕且不產生捲動條 */
+    .stage-wrapper {
+      position: relative;
+      width: min(94vw, calc(100dvh - 178px), 680px);
+      aspect-ratio: 1 / 1;
+      border-radius: 18px;
+      background: #070d1c;
+      box-shadow:
+        0 0 0 1px rgba(0, 245, 212, 0.22),
+        0 0 36px rgba(0, 194, 255, 0.14),
+        0 24px 60px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+      transition: box-shadow 0.35s ease, transform 0.2s ease;
+    }
+
+    .stage-wrapper.state-gameover {
+      box-shadow:
+        0 0 0 1px rgba(255, 46, 126, 0.48),
+        0 0 46px rgba(255, 46, 126, 0.24),
+        0 24px 60px rgba(0, 0, 0, 0.72);
+    }
+
+    .stage-wrapper.has-dpad {
+      width: min(92vw, calc(100dvh - 305px), 600px);
+    }
+
+    .engine-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .engine-layer canvas {
+      display: block !important;
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    #pixi-layer {
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    #phaser-layer {
+      z-index: 2;
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    /* 毛玻璃科技面板 */
+    .glass-panel {
+      background: var(--bg-surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.06),
+        0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    .hud-chip {
+      background: rgba(9, 16, 33, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    /* 按鈕樣式：微光、立體邊框、按壓回饋 */
+    .btn-neon {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      border-radius: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+      cursor: pointer;
+    }
+
+    .btn-neon:active {
+      transform: translateY(1px) scale(0.97);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #00f5d4 0%, #00b8ff 100%);
+      color: #04101f;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      box-shadow:
+        0 0 22px rgba(0, 245, 212, 0.36),
+        inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    }
+
+    .btn-primary:hover {
+      box-shadow:
+        0 0 32px rgba(0, 245, 212, 0.58),
+        inset 0 1px 0 rgba(255, 255, 255, 0.85);
+      transform: translateY(-1px);
+    }
+
+    .btn-danger {
+      background: linear-gradient(135deg, #ff2e7e 0%, #ff5c5c 100%);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow:
+        0 0 22px rgba(255, 46, 126, 0.38),
+        inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+
+    .btn-danger:hover {
+      box-shadow:
+        0 0 30px rgba(255, 46, 126, 0.6),
+        inset 0 1px 0 rgba(255, 255, 255, 0.55);
+      transform: translateY(-1px);
+    }
+
+    .btn-ghost {
+      background: rgba(14, 24, 48, 0.72);
+      color: var(--text-primary);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+
+    .btn-ghost:hover {
+      background: rgba(20, 36, 70, 0.88);
+      border-color: rgba(0, 245, 212, 0.55);
+      box-shadow: 0 0 14px rgba(0, 245, 212, 0.22);
+    }
+
+    .btn-ghost.active {
+      background: rgba(0, 245, 212, 0.14);
+      color: var(--accent-cyan);
+      border-color: rgba(0, 245, 212, 0.62);
+    }
+
+    /* 覆蓋層進出轉場動畫 */
+    .overlay-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      background: rgba(4, 8, 18, 0.62);
+      backdrop-filter: blur(7px);
+      -webkit-backdrop-filter: blur(7px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .overlay-layer.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .overlay-card {
+      transform: translateY(14px) scale(0.95);
+      opacity: 0;
+      transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.28s ease;
+    }
+
+    .overlay-layer.visible .overlay-card {
+      transform: translateY(0) scale(1);
+      opacity: 1;
+    }
+
+    /* Game Over 專屬紅色科技微光卡片 */
+    .overlay-gameover {
+      background: radial-gradient(circle at center, rgba(64, 8, 28, 0.58) 0%, rgba(4, 7, 16, 0.8) 72%);
+    }
+
+    /* 標題微脈衝 */
+    @keyframes titleGlow {
+      0%, 100% { text-shadow: 0 0 18px rgba(0, 245, 212, 0.55), 0 0 40px rgba(0, 184, 255, 0.28); }
+      50% { text-shadow: 0 0 28px rgba(0, 245, 212, 0.82), 0 0 58px rgba(0, 184, 255, 0.44); }
+    }
+
+    .title-glow {
+      animation: titleGlow 3s ease-in-out infinite;
+    }
+
+    /* 分數彈跳回饋 */
+    @keyframes scoreBump {
+      0% { transform: scale(1); color: #e6f1ff; }
+      35% { transform: scale(1.22); color: #00f5d4; text-shadow: 0 0 16px rgba(0, 245, 212, 0.7); }
+      100% { transform: scale(1); color: #e6f1ff; }
+    }
+
+    .score-bump {
+      animation: scoreBump 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
+    }
+
+    .pulse-dot {
+      animation: pulseDot 1.8s ease-in-out infinite;
+    }
+
+    /* 行動裝置 D-Pad 按鍵 */
+    .dpad-btn {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: rgba(12, 22, 46, 0.82);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      color: #a8dcff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: all 0.1s ease;
+      touch-action: manipulation;
+    }
+
+    .dpad-btn:active {
+      background: rgba(0, 245, 212, 0.24);
+      border-color: rgba(0, 245, 212, 0.8);
+      color: #00f5d4;
+      transform: scale(0.92);
+      box-shadow: 0 0 16px rgba(0, 245, 212, 0.4);
+    }
+
+    /* 自訂 Slider */
+    input[type="range"].cyber-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.18);
+      outline: none;
+    }
+
+    input[type="range"].cyber-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #00f5d4;
+      border: 2px solid #04101f;
+      box-shadow: 0 0 12px rgba(0, 245, 212, 0.7);
+      cursor: pointer;
+    }
+
+    /* 速度進度條 */
+    .speed-bar-fill {
+      background: linear-gradient(90deg, #00f5d4 0%, #38bdf8 55%, #ff2e7e 100%);
+      transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  </style>
+</head>
+<body class="flex flex-col items-center justify-between min-h-[100dvh] px-3 py-2 sm:py-3 relative">
+  <!-- 背景極微細網格裝飾 -->
+  <div class="cyber-backdrop"></div>
+
+  <!-- 頂部 HUD 狀態列 -->
+  <header class="relative z-20 w-full max-w-[700px] flex flex-col gap-2">
+    <!-- 品牌標題與功能按鈕 -->
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-gradient-to-br from-cyan-400/20 to-blue-500/20 border border-cyan-400/40 shadow-[0_0_15px_rgba(0,245,212,0.2)] shrink-0">
+          <!-- 自製極簡科技蛇頭 SVG 圖示 -->
+          <svg class="w-5 h-5 text-cyan-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 17c0-3 2-5 5-5h4c3 0 5-2 5-5" />
+            <circle cx="19" cy="7" r="2.2" fill="#00f5d4" stroke="none" />
+            <circle cx="5" cy="17" r="1.6" fill="#38bdf8" stroke="none" />
+          </svg>
+        </div>
+        <div class="leading-tight min-w-0">
+          <h1 class="text-sm sm:text-base font-bold tracking-[0.12em] text-slate-100 truncate">
+            NEON <span class="text-cyan-300">SNAKE</span>
+          </h1>
+          <div class="flex items-center gap-1.5 text-[10px] font-mono-tech text-slate-400">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-dot"></span>
+            <span class="truncate">PHASER × PIXIJS</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 工具控制按鈕群 -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="btn-pause" type="button" class="btn-neon btn-ghost w-9 h-9 sm:w-10 sm:h-10 p-0" title="暫停 / 繼續 (Space / P)" aria-label="暫停或繼續">
+          <svg id="icon-pause" class="w-4 h-4 sm:w-[18px] sm:h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="4" width="4" height="16" rx="1" />
+            <rect x="14" y="4" width="4" height="16" rx="1" />
+          </svg>
+          <svg id="icon-play" class="w-4 h-4 sm:w-[18px] sm:h-[18px] hidden" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M8 5.14v14l11-7-11-7z" />
+          </svg>
+        </button>
+
+        <button id="btn-restart" type="button" class="btn-neon btn-ghost w-9 h-9 sm:w-10 sm:h-10 p-0" title="重新開始 (R)" aria-label="重新開始">
+          <svg class="w-4 h-4 sm:w-[18px] sm:h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+        </button>
+
+        <button id="btn-sound" type="button" class="btn-neon btn-ghost active w-9 h-9 sm:w-10 sm:h-10 p-0" title="音效開關" aria-label="音效開關">
+          <svg id="icon-sound-on" class="w-4 h-4 sm:w-[18px] sm:h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+          <svg id="icon-sound-off" class="w-4 h-4 sm:w-[18px] sm:h-[18px] hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <line x1="23" y1="9" x2="17" y2="15" />
+            <line x1="17" y1="9" x2="23" y2="15" />
+          </svg>
+        </button>
+
+        <button id="btn-dpad-toggle" type="button" class="btn-neon btn-ghost w-9 h-9 sm:w-10 sm:h-10 p-0" title="虛擬方向鍵開關" aria-label="虛擬方向鍵開關">
+          <svg class="w-4 h-4 sm:w-[18px] sm:h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="3" width="6" height="6" rx="1" />
+            <rect x="9" y="15" width="6" height="6" rx="1" />
+            <rect x="3" y="9" width="6" height="6" rx="1" />
+            <rect x="15" y="9" width="6" height="6" rx="1" />
+          </svg>
+        </button>
+
+        <button id="btn-mouse-mode" type="button" class="btn-neon btn-ghost active hidden sm:inline-flex w-9 h-9 sm:w-10 sm:h-10 p-0" title="滑鼠跟隨模式：開啟（移動游標即可控制）" aria-label="切換滑鼠控制模式">
+          <svg class="w-4 h-4 sm:w-[18px] sm:h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="3" width="12" height="18" rx="6" />
+            <line x1="12" y1="7" x2="12" y2="11" />
+          </svg>
+        </button>
+
+        <button id="btn-settings" type="button" class="btn-neon btn-ghost w-9 h-9 sm:w-10 sm:h-10 p-0" title="參數設定" aria-label="參數設定">
+          <svg class="w-4 h-4 sm:w-[18px] sm:h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- 即時數值儀表列 -->
+    <div class="grid grid-cols-4 gap-1.5 sm:gap-2">
+      <div class="hud-chip rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 flex flex-col">
+        <span class="text-[9px] sm:text-[10px] font-mono-tech tracking-wider text-slate-400">分數 SCORE</span>
+        <span id="hud-score" class="text-base sm:text-xl font-bold font-mono-tech text-slate-100 leading-tight">0</span>
+      </div>
+
+      <div class="hud-chip rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 flex flex-col">
+        <span class="text-[9px] sm:text-[10px] font-mono-tech tracking-wider text-amber-300/80">最高 BEST</span>
+        <span id="hud-best" class="text-base sm:text-xl font-bold font-mono-tech text-amber-300 leading-tight">0</span>
+      </div>
+
+      <div class="hud-chip rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 flex flex-col">
+        <span class="text-[9px] sm:text-[10px] font-mono-tech tracking-wider text-slate-400">長度 LEN</span>
+        <span id="hud-length" class="text-base sm:text-xl font-bold font-mono-tech text-cyan-300 leading-tight">3</span>
+      </div>
+
+      <div class="hud-chip rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 flex flex-col justify-between">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[9px] sm:text-[10px] font-mono-tech tracking-wider text-slate-400">速度</span>
+          <span id="hud-level" class="text-[9px] sm:text-[10px] font-mono-tech font-bold text-pink-400">LV.1</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <div class="flex-1 h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
+            <div id="hud-speed-bar" class="speed-bar-fill h-full rounded-full" style="width: 12%"></div>
+          </div>
+          <span id="hud-tps" class="text-[10px] sm:text-xs font-mono-tech text-slate-200 leading-none">6.5</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 中央主遊戲舞台（PixiJS 渲染層 + Phaser 互動與架構層 + UI 覆蓋層） -->
+  <main class="relative z-10 flex-1 flex flex-col items-center justify-center w-full my-1.5 sm:my-2 gap-2.5">
+    <div id="stage-wrapper" class="stage-wrapper">
+      <!-- PixiJS WebGL/Canvas 渲染與粒子特效容器 -->
+      <div id="pixi-layer" class="engine-layer"></div>
+
+      <!-- Phaser 3 透明架構與輸入偵測容器 -->
+      <div id="phaser-layer" class="engine-layer"></div>
+
+      <!-- 左上/右上極低調網格座標標示 -->
+      <div class="pointer-events-none absolute top-2.5 left-3 z-[5] flex items-center gap-2 text-[9px] sm:text-[10px] font-mono-tech text-cyan-300/45 tracking-widest">
+        <span id="stage-grid-label">GRID 20×20</span>
+        <span id="stage-kills-label" class="px-1.5 py-0.5 rounded bg-amber-400/10 border border-amber-400/30 text-amber-300/90 hidden">KO 0</span>
+      </div>
+      <div id="new-record-toast" class="pointer-events-none absolute top-2.5 right-3 z-[6] opacity-0 transition-opacity duration-300 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/50 text-[10px] font-mono-tech font-bold text-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.3)]">
+        ★ NEW RECORD
+      </div>
+
+      <!-- 1. 主選單覆蓋層 (MENU) -->
+      <div id="overlay-menu" class="overlay-layer visible">
+        <div class="overlay-card glass-panel rounded-2xl p-6 sm:p-8 w-full max-w-[330px] text-center flex flex-col items-center gap-4">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-400/10 border border-cyan-400/30 text-[10px] font-mono-tech tracking-widest text-cyan-300">
+            <span class="w-1.5 h-1.5 rounded-full bg-cyan-300"></span>
+            PHASER 3 × PIXIJS 7
+          </div>
+
+          <div>
+            <h2 class="text-3xl sm:text-4xl font-bold tracking-wider text-white title-glow">
+              NEON SNAKE
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-400 mt-1.5">
+              極簡科技風貪吃蛇 ・ 獵殺敵蛇進化
+            </p>
+          </div>
+          <div class="w-full grid grid-cols-3 gap-2 text-[11px] font-mono-tech text-slate-300/90 bg-slate-950/50 border border-slate-700/40 rounded-xl p-2.5">
+            <div class="flex flex-col items-center gap-0.5">
+              <span class="text-[9px] text-slate-500">網格大小</span>
+              <span id="menu-grid-info" class="text-cyan-300 font-semibold">20 × 20</span>
+            </div>
+            <div class="flex flex-col items-center gap-0.5">
+              <span class="text-[9px] text-slate-500">初始速度</span>
+              <span id="menu-speed-info" class="text-cyan-300 font-semibold">6.5 格/秒</span>
+            </div>
+            <div class="flex flex-col items-center gap-0.5">
+              <span class="text-[9px] text-slate-500">周圍敵蛇</span>
+              <span id="menu-ai-info" class="text-amber-300 font-semibold">3 隻</span>
+            </div>
+          </div>
+
+          <button id="btn-start" type="button" class="btn-neon btn-primary w-full py-3.5 text-sm sm:text-base tracking-widest">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5.14v14l11-7-11-7z" />
+            </svg>
+            開始遊戲
+          </button>
+
+          <p class="text-[11px] text-slate-400 leading-relaxed">
+            滑鼠移動 / 點擊 / 拖曳，或方向鍵 / <span class="font-mono-tech text-slate-200">WASD</span> / 滑動<br />
+            <span class="text-amber-300 font-medium">碰到敵蛇頭可吃掉對方</span> ・ <span class="text-pink-300 font-medium">撞到蛇尾遊戲結束</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- 2. 暫停覆蓋層 (PAUSED) -->
+      <div id="overlay-pause" class="overlay-layer">
+        <div class="overlay-card glass-panel rounded-2xl p-6 w-full max-w-[290px] text-center flex flex-col items-center gap-4">
+          <div class="w-12 h-12 rounded-2xl bg-cyan-400/10 border border-cyan-400/35 flex items-center justify-center text-cyan-300">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="9" y1="6" x2="9" y2="18" />
+              <line x1="15" y1="6" x2="15" y2="18" />
+            </svg>
+          </div>
+          <div>
+            <h2 class="text-2xl font-bold tracking-widest text-white">已暫停</h2>
+            <p class="text-xs font-mono-tech text-slate-400 mt-1">SYSTEM PAUSED</p>
+          </div>
+          <div class="w-full flex flex-col gap-2">
+            <button id="btn-resume" type="button" class="btn-neon btn-primary w-full py-3 text-sm tracking-wider">
+              繼續遊戲
+            </button>
+            <button id="btn-pause-restart" type="button" class="btn-neon btn-ghost w-full py-2.5 text-sm">
+              重新開始
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 遊戲結束覆蓋層 (GAME OVER / VICTORY) -->
+      <div id="overlay-gameover" class="overlay-layer overlay-gameover">
+        <div class="overlay-card glass-panel rounded-2xl p-6 sm:p-7 w-full max-w-[330px] text-center flex flex-col items-center gap-4 border-pink-500/35">
+          <div id="go-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-pink-500/15 border border-pink-500/45 text-[10px] font-mono-tech tracking-widest text-pink-300">
+            SIGNAL LOST
+          </div>
+
+          <div>
+            <h2 id="go-title" class="text-3xl font-bold tracking-wider text-white">
+              GAME OVER
+            </h2>
+            <p id="go-reason" class="text-xs text-slate-300 mt-1">
+              撞擊邊界防護牆，能量迴路中斷
+            </p>
+          </div>
+
+          <div class="w-full grid grid-cols-2 gap-2 text-left bg-slate-950/60 border border-slate-700/45 rounded-xl p-3 font-mono-tech">
+            <div class="flex flex-col">
+              <span class="text-[9px] text-slate-400">最終分數 SCORE</span>
+              <span id="go-score" class="text-xl font-bold text-cyan-300">0</span>
+            </div>
+            <div class="flex flex-col">
+              <span class="text-[9px] text-slate-400">最高紀錄 BEST</span>
+              <span id="go-best" class="text-xl font-bold text-amber-300">0</span>
+            </div>
+            <div class="flex flex-col pt-1 border-t border-slate-800/80">
+              <span class="text-[9px] text-slate-400">蛇身 / 獵殺 / 等級</span>
+              <span id="go-meta" class="text-sm font-semibold text-slate-200">3 / 0 / LV.1</span>
+            </div>
+            <div class="flex flex-col pt-1 border-t border-slate-800/80">
+              <span class="text-[9px] text-slate-400">存活時間 TIME</span>
+              <span id="go-time" class="text-sm font-semibold text-slate-200">00:00</span>
+            </div>
+          </div>
+
+          <div id="go-new-record-banner" class="hidden w-full py-1.5 px-3 rounded-lg bg-amber-400/15 border border-amber-300/50 text-xs font-mono-tech font-bold text-amber-300 tracking-wider">
+            ★ 恭喜突破歷史最高紀錄！
+          </div>
+
+          <button id="btn-retry" type="button" class="btn-neon btn-danger w-full py-3.5 text-sm sm:text-base tracking-wider">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            再次挑戰
+          </button>
+          <p class="text-[10px] font-mono-tech text-slate-400">按下 ENTER 或 SPACE 快速重開</p>
+        </div>
+      </div>
+
+      <!-- 4. 參數設定抽屜覆蓋層 (SETTINGS) -->
+      <div id="overlay-settings" class="overlay-layer">
+        <div class="overlay-card glass-panel rounded-2xl p-5 sm:p-6 w-full max-w-[330px] flex flex-col gap-4">
+          <div class="flex items-center justify-between border-b border-slate-700/50 pb-3">
+            <div>
+              <h3 class="text-base font-bold tracking-wider text-white">遊戲參數設定</h3>
+              <p class="text-[10px] font-mono-tech text-slate-400">GAME_CONFIG // LIVE TUNING</p>
+            </div>
+            <button id="btn-settings-close" type="button" class="btn-neon btn-ghost w-8 h-8 p-0 text-slate-300" aria-label="關閉設定">
+              ✕
+            </button>
+          </div>
+
+          <!-- 網格大小調整 -->
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between items-center text-xs">
+              <span class="text-slate-200 font-medium">網格大小 (Grid Size)</span>
+              <span id="cfg-grid-val" class="font-mono-tech text-cyan-300 font-bold">20 × 20</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5" id="cfg-grid-buttons">
+              <button type="button" data-grid="16" class="btn-neon btn-ghost py-1.5 text-xs font-mono-tech">16</button>
+              <button type="button" data-grid="20" class="btn-neon btn-ghost active py-1.5 text-xs font-mono-tech">20</button>
+              <button type="button" data-grid="24" class="btn-neon btn-ghost py-1.5 text-xs font-mono-tech">24</button>
+              <button type="button" data-grid="28" class="btn-neon btn-ghost py-1.5 text-xs font-mono-tech">28</button>
+            </div>
+          </div>
+
+          <!-- 初始速度調整 -->
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between items-center text-xs">
+              <span class="text-slate-200 font-medium">初始速度 (Initial Speed)</span>
+              <span id="cfg-speed-val" class="font-mono-tech text-cyan-300 font-bold">6.5 格/秒</span>
+            </div>
+            <input id="cfg-speed-range" type="range" class="cyber-range" min="4" max="11" step="0.5" value="6.5" />
+            <div class="flex justify-between text-[10px] font-mono-tech text-slate-500">
+              <span>休閒 4.0</span>
+              <span>標準 6.5</span>
+              <span>極速 11.0</span>
+            </div>
+          </div>
+
+          <!-- 滑鼠操作模式 -->
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between items-center text-xs">
+              <span class="text-slate-200 font-medium">滑鼠操作 (Mouse Mode)</span>
+              <span id="cfg-mouse-val" class="font-mono-tech text-cyan-300 font-bold">游標跟隨</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5" id="cfg-mouse-buttons">
+              <button type="button" data-mouse="FOLLOW" class="btn-neon btn-ghost active py-1.5 text-xs">游標跟隨</button>
+              <button type="button" data-mouse="SWIPE" class="btn-neon btn-ghost py-1.5 text-xs">僅點擊 / 拖曳</button>
+            </div>
+          </div>
+
+          <!-- 周圍敵蛇數量 -->
+          <div class="flex flex-col gap-2">
+            <div class="flex justify-between items-center text-xs">
+              <span class="text-slate-200 font-medium">周圍敵蛇 (Rival Snakes)</span>
+              <span id="cfg-ai-val" class="font-mono-tech text-amber-300 font-bold">3 隻</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5" id="cfg-ai-buttons">
+              <button type="button" data-ai="0" class="btn-neon btn-ghost py-1.5 text-xs font-mono-tech">0</button>
+              <button type="button" data-ai="2" class="btn-neon btn-ghost py-1.5 text-xs font-mono-tech">2</button>
+              <button type="button" data-ai="3" class="btn-neon btn-ghost active py-1.5 text-xs font-mono-tech">3</button>
+              <button type="button" data-ai="4" class="btn-neon btn-ghost py-1.5 text-xs font-mono-tech">4</button>
+            </div>
+          </div>
+
+          <!-- 清除紀錄與套用 -->
+          <div class="flex items-center justify-between pt-2 border-t border-slate-700/50 gap-2">
+            <button id="btn-reset-best" type="button" class="btn-neon btn-ghost px-3 py-2 text-xs text-pink-300 border-pink-500/30 hover:border-pink-400">
+              清除最高紀錄
+            </button>
+            <button id="btn-settings-apply" type="button" class="btn-neon btn-primary px-4 py-2 text-xs">
+              套用並重開
+            </button>
+          </div>
+          <p id="settings-hint" class="text-[10px] text-slate-400 text-center -mt-1">
+            套用新參數將會重新建立網格並開始新局
+          </p>
+        </div>
+      </div>
+
+      <!-- 載入失敗錯誤訊息 (若 CDN 異常時顯示) -->
+      <div id="overlay-error" class="overlay-layer">
+        <div class="overlay-card glass-panel rounded-2xl p-6 max-w-[320px] text-center border-pink-500/40">
+          <h3 class="text-lg font-bold text-pink-400 mb-2">引擎初始化失敗</h3>
+          <p id="error-message" class="text-xs text-slate-300 leading-relaxed"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 行動裝置可切換式虛擬方向鍵 -->
+    <div id="touch-dpad" class="hidden z-20 flex-col items-center gap-1.5 select-none">
+      <button type="button" class="dpad-btn" data-dir="UP" aria-label="上">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>
+      </button>
+      <div class="flex items-center gap-4">
+        <button type="button" class="dpad-btn" data-dir="LEFT" aria-label="左">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="w-8 h-8 rounded-full border border-cyan-500/20 bg-slate-900/50 flex items-center justify-center">
+          <div class="w-2 h-2 rounded-full bg-cyan-400/50"></div>
+        </div>
+        <button type="button" class="dpad-btn" data-dir="RIGHT" aria-label="右">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      </div>
+      <button type="button" class="dpad-btn" data-dir="DOWN" aria-label="下">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+  </main>
+
+  <!-- 底部精簡操作提示 -->
+  <footer class="relative z-10 w-full max-w-[700px] flex items-center justify-between text-[10px] sm:text-[11px] font-mono-tech text-slate-500 px-1">
+    <div class="flex items-center gap-2 sm:gap-3 truncate">
+      <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-slate-300">↑↓←→</kbd> 移動</span>
+      <span class="hidden sm:inline"><kbd class="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-slate-300">MOUSE</kbd> 跟隨/點擊</span>
+      <span class="hidden sm:inline"><kbd class="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-slate-300">SPACE</kbd> 暫停</span>
+      <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700 text-slate-300">SWIPE</kbd> 滑動</span>
+    </div>
+    <div class="text-slate-600 shrink-0">v2.0 // TECH MINIMAL</div>
+  </footer>
+
+  <script>
+    /**
+     * =========================================================================
+     * 1. GAME_CONFIG — 集中管理所有可調整遊戲參數（修改這裡即可輕鬆調整體驗）
+     * =========================================================================
+     */
+    const GAME_CONFIG = {
+      // 網格尺寸（正方形格數；建議範圍 12 ~ 32）
+      GRID_COLS: 20,
+      GRID_ROWS: 20,
+
+      // 蛇的初始長度與移動速度（單位：格/秒）
+      INITIAL_LENGTH: 3,
+      INITIAL_SPEED_TPS: 6.5,     // 起始速度（格/秒）
+      SPEED_STEP_TPS: 0.45,       // 每升一級增加的速度（格/秒）
+      MAX_SPEED_TPS: 16.0,        // 最高速度上限（格/秒）
+      FOOD_PER_LEVEL: 5,          // 每吃幾顆食物提升一次速度等級
+
+      // 計分規則
+      BASE_SCORE: 10,             // 每顆食物基礎分數
+      LEVEL_BONUS_SCORE: 2,       // 每升一級額外加成
+
+      // 周圍 AI 敵蛇參數
+      AI_SNAKE_COUNT: 3,          // 同時在場上的敵蛇數量（0 代表單人模式）
+      AI_INITIAL_LENGTH: 3,       // 敵蛇初始長度
+      AI_MAX_LENGTH: 8,           // 敵蛇最大長度上限（避免盤面過度擁擠）
+      AI_RESPAWN_DELAY_MS: 2400,  // 敵蛇被吃掉或撞毀後的重生等待時間（毫秒）
+      AI_KILL_BASE_BONUS: 30,     // 吃掉敵蛇頭部的基礎獎勵分數
+      AI_KILL_PER_SEG_BONUS: 8,   // 依敵蛇每節長度額外加分
+      AI_MAX_GROWTH_ON_EAT: 2,    // 吃掉敵蛇時玩家單次最大成長節數
+
+      // 觸控滑動靈敏度（像素）
+      SWIPE_THRESHOLD_PX: 22,
+
+      // 滑鼠控制參數（'FOLLOW'：游標跟隨+點擊+拖曳；'SWIPE'：僅點擊+拖曳）
+      MOUSE_MODE: 'FOLLOW',
+      MOUSE_DEADZONE_CELLS: 0.45, // 點擊轉向死區（單位：格）
+      MOUSE_REACHED_CELLS: 0.85,  // 懸停跟隨抵達判定半徑（避免在靜止游標處打轉）
+      MOUSE_WAKE_PX: 8,           // 從鍵盤切換回滑鼠跟隨所需移動距離
+
+      // 輸入緩衝佇列上限（避免快速連按兩鍵導致誤判反向自撞）
+      MAX_INPUT_QUEUE: 2,
+
+      // 動畫時間（毫秒）
+      FOOD_SPAWN_ANIM_MS: 440,
+      DEATH_ANIM_MS: 920,
+
+      // 本地儲存鍵值
+      STORAGE_KEY_BEST: 'neon_snake_best_v2',
+      STORAGE_KEY_PREFS: 'neon_snake_prefs_v2',
+
+      // 視覺配色主題（PixiJS 16 進位色碼）
+      COLORS: {
+        BG_DARK: 0x070d1c,
+        GRID_LINE: 0x173154,
+        GRID_MAJOR: 0x265285,
+        BORDER_SAFE: 0x00f5d4,
+        BORDER_DANGER: 0xff2e7e,
+        SNAKE_HEAD: 0x00f5d4,
+        SNAKE_BODY_START: 0x00d9ff,
+        SNAKE_BODY_END: 0x3b82f6,
+        SNAKE_GLOW: 0x00f5d4,
+        FOOD_MAIN: 0xff2e7e,
+        FOOD_RING: 0xff70a6,
+        FOOD_CORE: 0xffffff,
+        LEVEL_UP: 0xfbbf24,
+        // 敵蛇高對比霓虹色票（與玩家青藍色明顯區隔）
+        ENEMY_PALETTES: [
+          { head: 0xfbbf24, bodyStart: 0xf59e0b, bodyEnd: 0x92400e, glow: 0xfbbf24 }, // 琥珀金
+          { head: 0xc084fc, bodyStart: 0xa855f7, bodyEnd: 0x581c87, glow: 0xc084fc }, // 幻紫
+          { head: 0xfb923c, bodyStart: 0xf97316, bodyEnd: 0x9a3412, glow: 0xfb923c }, // 烈橘
+          { head: 0xa3e635, bodyStart: 0x84cc16, bodyEnd: 0x3f6212, glow: 0xa3e635 }  // 酸檸綠
+        ]
+      }
+    };
+
+    /** 遊戲狀態機列舉 */
+    const GAME_STATE = {
+      MENU: 'MENU',
+      PLAYING: 'PLAYING',
+      PAUSED: 'PAUSED',
+      DYING: 'DYING',
+      GAME_OVER: 'GAME_OVER',
+      VICTORY: 'VICTORY'
+    };
+
+    /** 方向向量定義 */
+    const DIRECTIONS = {
+      UP:    { name: 'UP',    x: 0,  y: -1, opposite: 'DOWN',  angle: -Math.PI / 2 },
+      DOWN:  { name: 'DOWN',  x: 0,  y: 1,  opposite: 'UP',    angle: Math.PI / 2 },
+      LEFT:  { name: 'LEFT',  x: -1, y: 0,  opposite: 'RIGHT', angle: Math.PI },
+      RIGHT: { name: 'RIGHT', x: 1,  y: 0,  opposite: 'LEFT',  angle: 0 }
+    };
+
+    /**
+     * =========================================================================
+     * 2. EventBus — 解耦遊戲邏輯層、PixiJS 渲染層、音效與 UI 控制層
+     * =========================================================================
+     */
+    class EventBus {
+      constructor() {
+        this.listeners = new Map();
+      }
+
+      on(event, handler) {
+        if (!this.listeners.has(event)) {
+          this.listeners.set(event, new Set());
+        }
+        this.listeners.get(event).add(handler);
+      }
+
+      off(event, handler) {
+        const set = this.listeners.get(event);
+        if (set) set.delete(handler);
+      }
+
+      emit(event, payload) {
+        const set = this.listeners.get(event);
+        if (!set) return;
+        set.forEach((handler) => {
+          try {
+            handler(payload);
+          } catch (err) {
+            console.error(`[EventBus] Error in "${event}" listener:`, err);
+          }
+        });
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 3. StorageService — 安全存取 localStorage（防止無痕或 iframe 限制報錯）
+     * =========================================================================
+     */
+    class StorageService {
+      static getBestScore() {
+        try {
+          const val = parseInt(window.localStorage.getItem(GAME_CONFIG.STORAGE_KEY_BEST), 10);
+          return Number.isFinite(val) && val > 0 ? val : 0;
+        } catch {
+          return 0;
+        }
+      }
+
+      static saveBestScore(score) {
+        try {
+          window.localStorage.setItem(GAME_CONFIG.STORAGE_KEY_BEST, String(Math.max(0, Math.floor(score))));
+        } catch {
+          // 忽略儲存限制錯誤
+        }
+      }
+
+      static clearBestScore() {
+        try {
+          window.localStorage.removeItem(GAME_CONFIG.STORAGE_KEY_BEST);
+        } catch {
+          // 忽略儲存限制錯誤
+        }
+      }
+
+      static getPrefs() {
+        try {
+          const raw = window.localStorage.getItem(GAME_CONFIG.STORAGE_KEY_PREFS);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      }
+
+      static savePrefs(prefs) {
+        try {
+          window.localStorage.setItem(GAME_CONFIG.STORAGE_KEY_PREFS, JSON.stringify(prefs));
+        } catch {
+          // 忽略儲存限制錯誤
+        }
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 4. AudioEngine — Tone.js 程序化合成音效引擎（零外部音檔）
+     * =========================================================================
+     */
+    class AudioEngine {
+      constructor() {
+        this.enabled = true;
+        this.initialized = false;
+        this.tone = window.Tone || null;
+        this.lastTurnAt = 0;
+      }
+
+      setEnabled(flag) {
+        this.enabled = Boolean(flag);
+      }
+
+      unlock() {
+        if (!this.tone) return;
+        try {
+          if (this.tone.context && this.tone.context.state !== 'running') {
+            this.tone.start().catch(() => {});
+          }
+          if (!this.initialized) {
+            this.setupSynths();
+            this.initialized = true;
+          }
+        } catch {
+          // 若音訊環境受限則靜默忽略
+        }
+      }
+
+      setupSynths() {
+        const Tone = this.tone;
+        this.turnSynth = new Tone.Synth({
+          oscillator: { type: 'triangle' },
+          envelope: { attack: 0.004, decay: 0.04, sustain: 0, release: 0.03 }
+        }).toDestination();
+        this.turnSynth.volume.value = -20;
+
+        this.eatSynth = new Tone.PolySynth(Tone.Synth, {
+          oscillator: { type: 'sine' },
+          envelope: { attack: 0.006, decay: 0.14, sustain: 0.02, release: 0.16 }
+        }).toDestination();
+        this.eatSynth.volume.value = -10;
+
+        this.fxSynth = new Tone.Synth({
+          oscillator: { type: 'sawtooth' },
+          envelope: { attack: 0.01, decay: 0.2, sustain: 0.05, release: 0.28 }
+        }).toDestination();
+        this.fxSynth.volume.value = -14;
+
+        this.noiseSynth = new Tone.NoiseSynth({
+          noise: { type: 'pink' },
+          envelope: { attack: 0.005, decay: 0.24, sustain: 0, release: 0.18 }
+        }).toDestination();
+        this.noiseSynth.volume.value = -16;
+      }
+
+      ready() {
+        return this.enabled && this.initialized && this.tone && this.tone.context && this.tone.context.state === 'running';
+      }
+
+      playStart() {
+        if (!this.ready()) return;
+        try {
+          const now = this.tone.now();
+          this.eatSynth.triggerAttackRelease('C5', '16n', now);
+          this.eatSynth.triggerAttackRelease('E5', '16n', now + 0.07);
+          this.eatSynth.triggerAttackRelease('G5', '8n', now + 0.14);
+        } catch {}
+      }
+
+      playTurn() {
+        if (!this.ready()) return;
+        const ts = performance.now();
+        if (ts - this.lastTurnAt < 45) return; // 節流避免連按或滑鼠抖動過密
+        this.lastTurnAt = ts;
+        try {
+          this.turnSynth.triggerAttackRelease('A5', '64n', this.tone.now());
+        } catch {}
+      }
+
+      playEat(level = 1) {
+        if (!this.ready()) return;
+        try {
+          const scale = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6'];
+          const note1 = scale[(level - 1) % scale.length];
+          const note2 = scale[(level + 1) % scale.length];
+          const now = this.tone.now();
+          this.eatSynth.triggerAttackRelease(note1, '16n', now);
+          this.eatSynth.triggerAttackRelease(note2, '16n', now + 0.05);
+        } catch {}
+      }
+
+      playLevelUp() {
+        if (!this.ready()) return;
+        try {
+          const now = this.tone.now();
+          this.eatSynth.triggerAttackRelease('E5', '16n', now);
+          this.eatSynth.triggerAttackRelease('G#5', '16n', now + 0.07);
+          this.eatSynth.triggerAttackRelease('B5', '16n', now + 0.14);
+          this.eatSynth.triggerAttackRelease('E6', '8n', now + 0.21);
+        } catch {}
+      }
+
+      playNewRecord() {
+        if (!this.ready()) return;
+        try {
+          const now = this.tone.now();
+          this.eatSynth.triggerAttackRelease('C6', '16n', now);
+          this.eatSynth.triggerAttackRelease('E6', '16n', now + 0.08);
+          this.eatSynth.triggerAttackRelease('G6', '8n', now + 0.16);
+        } catch {}
+      }
+
+      playPause(isPaused) {
+        if (!this.ready()) return;
+        try {
+          this.turnSynth.triggerAttackRelease(isPaused ? 'E4' : 'A4', '16n', this.tone.now());
+        } catch {}
+      }
+
+      playGameOver() {
+        if (!this.ready()) return;
+        try {
+          const now = this.tone.now();
+          this.noiseSynth.triggerAttackRelease('8n', now);
+          this.fxSynth.triggerAttackRelease('D3', '8n', now);
+          this.fxSynth.triggerAttackRelease('B2', '8n', now + 0.12);
+          this.fxSynth.triggerAttackRelease('G2', '4n', now + 0.24);
+        } catch {}
+      }
+
+      playVictory() {
+        if (!this.ready()) return;
+        try {
+          const now = this.tone.now();
+          ['C5', 'E5', 'G5', 'C6'].forEach((note, i) => {
+            this.eatSynth.triggerAttackRelease(note, '8n', now + i * 0.09);
+          });
+        } catch {}
+      }
+
+      /** 吃掉敵蛇頭部的獵殺爆發音效 */
+      playKill() {
+        if (!this.ready()) return;
+        try {
+          const now = this.tone.now();
+          this.noiseSynth.triggerAttackRelease('16n', now);
+          this.eatSynth.triggerAttackRelease('G5', '16n', now);
+          this.eatSynth.triggerAttackRelease('B5', '16n', now + 0.045);
+          this.eatSynth.triggerAttackRelease('D6', '16n', now + 0.09);
+          this.eatSynth.triggerAttackRelease('G6', '8n', now + 0.14);
+        } catch {}
+      }
+
+      /** 敵蛇自行撞牆或撞尾粉碎的輕微低音回饋 */
+      playEnemyDie() {
+        if (!this.ready()) return;
+        try {
+          const now = this.tone.now();
+          this.turnSynth.triggerAttackRelease('G3', '32n', now);
+          this.turnSynth.triggerAttackRelease('D3', '16n', now + 0.04);
+        } catch {}
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 5. SnakeSimulation — 純遊戲狀態與網格邏輯（由 Phaser 主循環固定步長驅動）
+     * =========================================================================
+     */
+    class SnakeSimulation {
+      constructor(config, eventBus) {
+        this.config = config;
+        this.bus = eventBus;
+        this.cols = config.GRID_COLS;
+        this.rows = config.GRID_ROWS;
+        this.state = GAME_STATE.MENU;
+
+        this.segments = [];
+        this.prevSegments = [];
+        this.pendingGrowth = 0;
+        this.direction = DIRECTIONS.RIGHT;
+        this.inputQueue = [];
+        this.food = null;
+
+        this.enemies = [];
+        this.enemyRespawnTimers = [];
+        this.nextEnemyId = 1;
+        this.kills = 0;
+
+        this.score = 0;
+        this.bestScore = StorageService.getBestScore();
+        this.newRecordTriggered = false;
+        this.foodEaten = 0;
+        this.level = 1;
+
+        this.elapsedMs = 0;
+        this.accumulatorMs = 0;
+        this.foodSpawnAgeMs = 0;
+        this.dyingTimerMs = 0;
+
+        this.gameOverReason = '';
+        this.hitPos = null;
+        this.lastSummary = null;
+
+        this.reset(GAME_STATE.MENU);
+      }
+
+      reset(targetState = GAME_STATE.MENU) {
+        this.cols = this.config.GRID_COLS;
+        this.rows = this.config.GRID_ROWS;
+        this.state = targetState;
+
+        const cx = Math.floor(this.cols / 2);
+        const cy = Math.floor(this.rows / 2);
+        this.segments = [];
+        for (let i = 0; i < this.config.INITIAL_LENGTH; i++) {
+          this.segments.push({ x: cx - i, y: cy });
+        }
+        this.prevSegments = this.segments.map((seg) => ({ x: seg.x, y: seg.y }));
+        this.pendingGrowth = 0;
+
+        this.direction = DIRECTIONS.RIGHT;
+        this.inputQueue = [];
+
+        this.enemies = [];
+        this.enemyRespawnTimers = [];
+        this.kills = 0;
+
+        this.score = 0;
+        this.bestScore = StorageService.getBestScore();
+        this.newRecordTriggered = false;
+        this.foodEaten = 0;
+        this.level = 1;
+
+        this.elapsedMs = 0;
+        this.accumulatorMs = 0;
+        this.foodSpawnAgeMs = 0;
+        this.dyingTimerMs = 0;
+
+        this.gameOverReason = '';
+        this.hitPos = null;
+        this.lastSummary = null;
+
+        this.spawnFood();
+
+        const targetEnemies = Math.max(0, Math.floor(this.config.AI_SNAKE_COUNT || 0));
+        for (let i = 0; i < targetEnemies; i++) {
+          if (!this.spawnEnemySnake()) {
+            this.enemyRespawnTimers.push(800 + i * 350);
+          }
+        }
+      }
+
+      /** 取得目前移動速度（格/秒） */
+      getSpeedTps() {
+        const raw = this.config.INITIAL_SPEED_TPS + (this.level - 1) * this.config.SPEED_STEP_TPS;
+        return Math.min(this.config.MAX_SPEED_TPS, raw);
+      }
+
+      /** 取得單步邏輯間隔時間（毫秒） */
+      getStepMs() {
+        return 1000 / this.getSpeedTps();
+      }
+
+      /** 將合法轉向加入輸入緩衝佇列，避免連按造成反向自撞 */
+      queueDirection(dirName) {
+        if (this.state !== GAME_STATE.PLAYING) return false;
+        const next = DIRECTIONS[dirName];
+        if (!next) return false;
+        if (this.inputQueue.length >= this.config.MAX_INPUT_QUEUE) return false;
+
+        const refDir = this.inputQueue.length > 0
+          ? this.inputQueue[this.inputQueue.length - 1]
+          : this.direction;
+
+        if (next.name === refDir.name || next.name === refDir.opposite) return false;
+        this.inputQueue.push(next);
+        return true;
+      }
+
+      isSameCell(a, b) {
+        return Boolean(a && b && a.x === b.x && a.y === b.y);
+      }
+
+      isInsideGrid(x, y) {
+        return x >= 0 && x < this.cols && y >= 0 && y < this.rows;
+      }
+
+      collectOccupiedCells() {
+        const occupied = new Set();
+        for (let i = 0; i < this.segments.length; i++) {
+          occupied.add(`${this.segments[i].x},${this.segments[i].y}`);
+        }
+        for (let e = 0; e < this.enemies.length; e++) {
+          const segs = this.enemies[e].segments;
+          for (let i = 0; i < segs.length; i++) {
+            occupied.add(`${segs[i].x},${segs[i].y}`);
+          }
+        }
+        return occupied;
+      }
+
+      spawnFood() {
+        const occupied = this.collectOccupiedCells();
+
+        const freeCells = [];
+        for (let y = 0; y < this.rows; y++) {
+          for (let x = 0; x < this.cols; x++) {
+            if (!occupied.has(`${x},${y}`)) {
+              freeCells.push({ x, y });
+            }
+          }
+        }
+
+        if (freeCells.length === 0) {
+          this.food = null;
+          return false;
+        }
+
+        const choice = freeCells[Math.floor(Math.random() * freeCells.length)];
+        this.food = { x: choice.x, y: choice.y };
+        this.foodSpawnAgeMs = 0;
+        this.bus.emit('food:spawn', { x: choice.x, y: choice.y });
+        return true;
+      }
+
+      /** 在遠離玩家且有安全前進空間的位置生成一隻 AI 敵蛇 */
+      spawnEnemySnake() {
+        const palettes = this.config.COLORS.ENEMY_PALETTES;
+        const usedPalettes = new Set(this.enemies.map((e) => e.paletteIndex));
+        let paletteIndex = 0;
+        for (let i = 0; i < palettes.length; i++) {
+          if (!usedPalettes.has(i)) {
+            paletteIndex = i;
+            break;
+          }
+        }
+        if (usedPalettes.size >= palettes.length) {
+          paletteIndex = Math.floor(Math.random() * palettes.length);
+        }
+
+        const occupied = this.collectOccupiedCells();
+        if (this.food) occupied.add(`${this.food.x},${this.food.y}`);
+
+        const dirList = [DIRECTIONS.UP, DIRECTIONS.DOWN, DIRECTIONS.LEFT, DIRECTIONS.RIGHT];
+        const pHead = this.segments[0];
+        const minSafeDist = Math.max(5, Math.floor(Math.min(this.cols, this.rows) * 0.34));
+        const len = Math.max(2, this.config.AI_INITIAL_LENGTH || 3);
+
+        for (let attempt = 0; attempt < 90; attempt++) {
+          const hx = 1 + Math.floor(Math.random() * Math.max(1, this.cols - 2));
+          const hy = 1 + Math.floor(Math.random() * Math.max(1, this.rows - 2));
+          const distToPlayer = Math.abs(hx - pHead.x) + Math.abs(hy - pHead.y);
+          const reqDist = attempt < 60 ? minSafeDist : Math.max(4, minSafeDist - 2);
+          if (distToPlayer < reqDist) continue;
+
+          const dir = dirList[Math.floor(Math.random() * dirList.length)];
+          // 預留蛇頭前方 1 格空白，避免剛重生就撞牆
+          const frontX = hx + dir.x;
+          const frontY = hy + dir.y;
+          if (!this.isInsideGrid(frontX, frontY) || occupied.has(`${frontX},${frontY}`)) continue;
+
+          const segs = [];
+          let valid = true;
+          for (let i = 0; i < len; i++) {
+            const sx = hx - dir.x * i;
+            const sy = hy - dir.y * i;
+            if (!this.isInsideGrid(sx, sy) || occupied.has(`${sx},${sy}`)) {
+              valid = false;
+              break;
+            }
+            segs.push({ x: sx, y: sy });
+          }
+
+          if (valid) {
+            const enemy = {
+              id: this.nextEnemyId++,
+              paletteIndex,
+              palette: palettes[paletteIndex],
+              segments: segs,
+              prevSegments: segs.map((s) => ({ x: s.x, y: s.y })),
+              direction: dir,
+              pendingGrowth: 0,
+              spawnAgeMs: 0
+            };
+            this.enemies.push(enemy);
+            this.bus.emit('enemy:spawn', {
+              id: enemy.id,
+              head: { x: hx, y: hy },
+              palette: enemy.palette
+            });
+            return true;
+          }
+        }
+        return false;
+      }
+
+      /** 為 AI 敵蛇挑選平滑、會避障且微幅覓食的移動方向 */
+      chooseEnemyDirection(ai) {
+        const head = ai.segments[0];
+        const allDirs = [DIRECTIONS.UP, DIRECTIONS.DOWN, DIRECTIONS.LEFT, DIRECTIONS.RIGHT];
+        const pHead = this.segments[0];
+
+        const blockedBodies = new Set();
+        const playerBodies = new Set();
+        for (let i = 1; i < this.segments.length - 1; i++) {
+          playerBodies.add(`${this.segments[i].x},${this.segments[i].y}`);
+        }
+        for (let e = 0; e < this.enemies.length; e++) {
+          const other = this.enemies[e];
+          const segs = other.segments;
+          const limit = segs.length - 1;
+          for (let i = 0; i < limit; i++) {
+            if (other.id === ai.id && i === 0) continue;
+            blockedBodies.add(`${segs[i].x},${segs[i].y}`);
+          }
+        }
+
+        let bestDir = ai.direction;
+        let bestScore = -Infinity;
+
+        for (let i = 0; i < allDirs.length; i++) {
+          const d = allDirs[i];
+          if (d.name === ai.direction.opposite) continue;
+
+          const nx = head.x + d.x;
+          const ny = head.y + d.y;
+          if (!this.isInsideGrid(nx, ny)) continue;
+
+          const key = `${nx},${ny}`;
+          if (blockedBodies.has(key) || playerBodies.has(key)) continue;
+
+          let score = Math.random() * 1.35;
+
+          // 維持前進慣性讓蛇身流暢滑行
+          if (d.name === ai.direction.name) score += 0.65;
+
+          // 評估前方可用空間，避免鑽進死巷
+          let freeNeighbors = 0;
+          for (let k = 0; k < allDirs.length; k++) {
+            const tx = nx + allDirs[k].x;
+            const ty = ny + allDirs[k].y;
+            const tKey = `${tx},${ty}`;
+            if (this.isInsideGrid(tx, ty) && !blockedBodies.has(tKey) && !playerBodies.has(tKey)) {
+              freeNeighbors += 1;
+            }
+          }
+          score += freeNeighbors * 1.9;
+
+          // 盡量不貼死牆壁，提高中央互動性
+          if (nx === 0 || nx === this.cols - 1 || ny === 0 || ny === this.rows - 1) {
+            score -= 0.9;
+          }
+
+          // 適度偏向食物前進
+          if (this.food) {
+            const curDist = Math.abs(head.x - this.food.x) + Math.abs(head.y - this.food.y);
+            const nextDist = Math.abs(nx - this.food.x) + Math.abs(ny - this.food.y);
+            if (nextDist < curDist) score += 1.65;
+          }
+
+          // 略微避開直接撞上玩家頭，但保留被玩家攔截獵殺的機會
+          const distToPlayerHead = Math.abs(nx - pHead.x) + Math.abs(ny - pHead.y);
+          if (distToPlayerHead === 0) {
+            score -= 4.2;
+          } else if (distToPlayerHead === 1) {
+            score -= 0.9;
+          }
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestDir = d;
+          }
+        }
+
+        return bestDir;
+      }
+
+      awardScore(points) {
+        this.score += points;
+        if (this.score > this.bestScore) {
+          this.bestScore = this.score;
+          StorageService.saveBestScore(this.bestScore);
+          if (!this.newRecordTriggered) {
+            this.newRecordTriggered = true;
+            this.bus.emit('record:new', { bestScore: this.bestScore });
+          }
+        }
+      }
+
+      step() {
+        // 1. 備份玩家與所有敵蛇的前一步位置供 PixiJS 平滑插值
+        this.prevSegments = this.segments.map((seg) => ({ x: seg.x, y: seg.y }));
+        for (let i = 0; i < this.enemies.length; i++) {
+          this.enemies[i].prevSegments = this.enemies[i].segments.map((seg) => ({ x: seg.x, y: seg.y }));
+        }
+
+        // 2. 取出玩家下一個合法轉向
+        if (this.inputQueue.length > 0) {
+          const queued = this.inputQueue.shift();
+          if (queued.name !== this.direction.opposite && queued.name !== this.direction.name) {
+            this.direction = queued;
+            this.bus.emit('snake:turn', { direction: queued.name });
+          }
+        }
+
+        const pHead = this.segments[0];
+        const pNext = { x: pHead.x + this.direction.x, y: pHead.y + this.direction.y };
+
+        // 3. 牆壁碰撞判定
+        if (!this.isInsideGrid(pNext.x, pNext.y)) {
+          this.triggerDeath('撞擊邊界防護牆，能量迴路中斷', { x: pHead.x, y: pHead.y });
+          return;
+        }
+
+        // 4. 預先計算所有敵蛇意圖移動與是否進食
+        const aiPlans = this.enemies.map((ai) => {
+          const nextDir = this.chooseEnemyDirection(ai);
+          const head = ai.segments[0];
+          const next = { x: head.x + nextDir.x, y: head.y + nextDir.y };
+          const willEatFood = Boolean(this.food && this.isSameCell(next, this.food));
+          return { ai, nextDir, head, next, willEatFood, dead: false, eatenByPlayer: false };
+        });
+
+        const pWillEatFood = Boolean(this.food && this.isSameCell(pNext, this.food));
+
+        // 5. 核心規則 A：玩家碰到其他蛇的「頭」（重疊目標格、撞上敵頭現址或迎面交錯）→ 吃掉對方！
+        const eatenPlans = [];
+        for (let i = 0; i < aiPlans.length; i++) {
+          const plan = aiPlans[i];
+          const hitCurrentHead = this.isSameCell(pNext, plan.head);
+          const hitNextHead = this.isSameCell(pNext, plan.next);
+          const headSwap = this.isSameCell(pNext, plan.head) && this.isSameCell(plan.next, pHead);
+          if (hitCurrentHead || hitNextHead || headSwap) {
+            plan.dead = true;
+            plan.eatenByPlayer = true;
+            eatenPlans.push(plan);
+          }
+        }
+
+        // 6. 核心規則 B：玩家撞到其他蛇的「尾巴／身體」→ 遊戲結束
+        for (let i = 0; i < aiPlans.length; i++) {
+          const plan = aiPlans[i];
+          if (plan.eatenByPlayer) continue;
+          const aiKeepsTail = (plan.ai.pendingGrowth > 0) || plan.willEatFood;
+          const checkLimit = aiKeepsTail ? plan.ai.segments.length : plan.ai.segments.length - 1;
+          for (let s = 1; s < checkLimit; s++) {
+            if (this.isSameCell(pNext, plan.ai.segments[s])) {
+              this.triggerDeath('撞到其他蛇的尾巴，能量迴路中斷', { x: pNext.x, y: pNext.y });
+              return;
+            }
+          }
+        }
+
+        // 7. 自身碰撞判定（若本步會吃食物、吃敵蛇或尚有待成長節數，則尾巴不會離開）
+        const pKeepsTail = (this.pendingGrowth > 0) || pWillEatFood || eatenPlans.length > 0;
+        const pCheckLimit = pKeepsTail ? this.segments.length : this.segments.length - 1;
+        for (let i = 0; i < pCheckLimit; i++) {
+          if (this.isSameCell(pNext, this.segments[i])) {
+            this.triggerDeath('能量迴路自我交疊，系統短路', { x: pNext.x, y: pNext.y });
+            return;
+          }
+        }
+
+        // 8. 推進玩家蛇頭與處理成長
+        this.segments.unshift(pNext);
+        let foodConsumedByPlayer = false;
+
+        if (pWillEatFood) {
+          this.pendingGrowth += 1;
+          foodConsumedByPlayer = true;
+        }
+
+        // 結算被玩家吃掉的敵蛇獎勵
+        for (let i = 0; i < eatenPlans.length; i++) {
+          const { ai } = eatenPlans[i];
+          const growthGain = Math.min(
+            this.config.AI_MAX_GROWTH_ON_EAT || 2,
+            Math.max(1, Math.floor(ai.segments.length / 2))
+          );
+          this.pendingGrowth += growthGain;
+          this.kills += 1;
+
+          const killPoints =
+            (this.config.AI_KILL_BASE_BONUS || 30) +
+            ai.segments.length * (this.config.AI_KILL_PER_SEG_BONUS || 8) +
+            (this.level - 1) * 4;
+          this.awardScore(killPoints);
+
+          this.bus.emit('enemy:eaten', {
+            id: ai.id,
+            palette: ai.palette,
+            impact: { x: pNext.x, y: pNext.y },
+            segments: ai.segments.map((s) => ({ x: s.x, y: s.y })),
+            points: killPoints,
+            kills: this.kills,
+            score: this.score,
+            length: this.segments.length
+          });
+
+          this.enemyRespawnTimers.push(this.config.AI_RESPAWN_DELAY_MS + Math.random() * 800);
+        }
+
+        if (this.pendingGrowth > 0) {
+          const tail = this.segments[this.segments.length - 1];
+          this.prevSegments.push({ x: tail.x, y: tail.y });
+          this.pendingGrowth -= 1;
+        } else {
+          this.segments.pop();
+        }
+
+        // 若玩家吃到食物，計分與升級判定
+        if (foodConsumedByPlayer) {
+          this.foodEaten += 1;
+          const points = this.config.BASE_SCORE + (this.level - 1) * this.config.LEVEL_BONUS_SCORE;
+          this.awardScore(points);
+
+          const newLevel = 1 + Math.floor(this.foodEaten / this.config.FOOD_PER_LEVEL);
+          const leveledUp = newLevel > this.level;
+          if (leveledUp) {
+            this.level = newLevel;
+            this.bus.emit('level:up', { level: this.level, tps: this.getSpeedTps() });
+          }
+
+          this.bus.emit('food:eat', {
+            x: pNext.x,
+            y: pNext.y,
+            points,
+            level: this.level,
+            leveledUp,
+            score: this.score,
+            length: this.segments.length
+          });
+          this.food = null;
+        }
+
+        // 9. 結算剩餘 AI 敵蛇移動與相互碰撞
+        const activePlans = aiPlans.filter((p) => !p.dead);
+
+        // AI vs AI 頭對頭（較長者存活並成長）
+        for (let i = 0; i < activePlans.length; i++) {
+          for (let j = i + 1; j < activePlans.length; j++) {
+            const a = activePlans[i];
+            const b = activePlans[j];
+            if (a.dead || b.dead) continue;
+            const sameNext = this.isSameCell(a.next, b.next);
+            const swap = this.isSameCell(a.next, b.head) && this.isSameCell(b.next, a.head);
+            if (sameNext || swap) {
+              if (a.ai.segments.length >= b.ai.segments.length) {
+                b.dead = true;
+                a.ai.pendingGrowth = Math.min(2, a.ai.pendingGrowth + 1);
+              } else {
+                a.dead = true;
+                b.ai.pendingGrowth = Math.min(2, b.ai.pendingGrowth + 1);
+              }
+            }
+          }
+        }
+
+        // AI vs 牆壁 / 玩家身體 / 其他 AI 身體 / 自身
+        for (let i = 0; i < activePlans.length; i++) {
+          const plan = activePlans[i];
+          if (plan.dead) continue;
+
+          if (!this.isInsideGrid(plan.next.x, plan.next.y)) {
+            plan.dead = true;
+            continue;
+          }
+
+          // 撞到玩家新蛇身（玩家蛇身成為保護屏障，僅敵蛇毀滅）
+          for (let s = 1; s < this.segments.length; s++) {
+            if (this.isSameCell(plan.next, this.segments[s])) {
+              plan.dead = true;
+              break;
+            }
+          }
+          if (plan.dead) continue;
+
+          // 撞到自己或其他敵蛇身體
+          for (let j = 0; j < activePlans.length; j++) {
+            const other = activePlans[j];
+            const startIdx = other.ai.id === plan.ai.id ? 0 : 1;
+            const limit = other.ai.segments.length - 1;
+            for (let s = startIdx; s < limit; s++) {
+              if (this.isSameCell(plan.next, other.ai.segments[s])) {
+                plan.dead = true;
+                break;
+              }
+            }
+            if (plan.dead) break;
+          }
+        }
+
+        // 更新存活與死亡的敵蛇
+        const nextEnemies = [];
+        let foodConsumedByAI = false;
+        for (let i = 0; i < aiPlans.length; i++) {
+          const plan = aiPlans[i];
+          if (plan.eatenByPlayer) continue;
+
+          if (plan.dead) {
+            this.bus.emit('enemy:die', {
+              id: plan.ai.id,
+              palette: plan.ai.palette,
+              segments: plan.ai.segments.map((s) => ({ x: s.x, y: s.y }))
+            });
+            this.enemyRespawnTimers.push(this.config.AI_RESPAWN_DELAY_MS + Math.random() * 900);
+            continue;
+          }
+
+          const ai = plan.ai;
+          ai.direction = plan.nextDir;
+          ai.segments.unshift(plan.next);
+
+          if (this.food && !foodConsumedByAI && this.isSameCell(plan.next, this.food)) {
+            foodConsumedByAI = true;
+            if (ai.segments.length < (this.config.AI_MAX_LENGTH || 8)) {
+              ai.pendingGrowth += 1;
+            }
+            this.bus.emit('enemy:eat', { x: plan.next.x, y: plan.next.y, palette: ai.palette });
+            this.food = null;
+          }
+
+          if (ai.pendingGrowth > 0) {
+            const tail = ai.segments[ai.segments.length - 1];
+            ai.prevSegments.push({ x: tail.x, y: tail.y });
+            ai.pendingGrowth -= 1;
+          } else {
+            ai.segments.pop();
+          }
+          nextEnemies.push(ai);
+        }
+        this.enemies = nextEnemies;
+
+        // 10. 若食物被吃掉或不存在則補生；若全場被玩家佔滿則判定完美通關
+        if (!this.food) {
+          if (!this.spawnFood() && this.enemies.length === 0) {
+            this.state = GAME_STATE.VICTORY;
+            this.lastSummary = this.buildSummary();
+            this.bus.emit('game:victory', this.lastSummary);
+            return;
+          }
+        }
+
+        this.bus.emit('sim:tick');
+      }
+
+      triggerDeath(reason, pos) {
+        this.state = GAME_STATE.DYING;
+        this.dyingTimerMs = 0;
+        this.gameOverReason = reason;
+        this.hitPos = pos ? { x: pos.x, y: pos.y } : null;
+        this.lastSummary = this.buildSummary();
+        this.bus.emit('snake:die', {
+          reason,
+          pos: this.hitPos,
+          segments: this.segments.map((seg) => ({ x: seg.x, y: seg.y }))
+        });
+      }
+
+      buildSummary() {
+        return {
+          score: this.score,
+          bestScore: this.bestScore,
+          length: this.segments.length,
+          kills: this.kills,
+          level: this.level,
+          elapsedMs: this.elapsedMs,
+          reason: this.gameOverReason,
+          newRecord: this.newRecordTriggered
+        };
+      }
+
+      update(deltaMs) {
+        const clampedDt = Math.min(100, Math.max(0, deltaMs));
+
+        if (this.state !== GAME_STATE.PAUSED) {
+          this.foodSpawnAgeMs += clampedDt;
+          for (let i = 0; i < this.enemies.length; i++) {
+            this.enemies[i].spawnAgeMs += clampedDt;
+          }
+        }
+
+        if (this.state === GAME_STATE.PLAYING) {
+          this.elapsedMs += clampedDt;
+
+          // 倒數重生已陣亡的敵蛇
+          for (let i = this.enemyRespawnTimers.length - 1; i >= 0; i--) {
+            this.enemyRespawnTimers[i] -= clampedDt;
+            if (this.enemyRespawnTimers[i] <= 0) {
+              if (this.spawnEnemySnake()) {
+                this.enemyRespawnTimers.splice(i, 1);
+              } else {
+                this.enemyRespawnTimers[i] = 600;
+              }
+            }
+          }
+
+          this.accumulatorMs += clampedDt;
+          const stepMs = this.getStepMs();
+
+          while (this.accumulatorMs >= stepMs && this.state === GAME_STATE.PLAYING) {
+            this.accumulatorMs -= stepMs;
+            this.step();
+          }
+        } else if (this.state === GAME_STATE.DYING) {
+          this.dyingTimerMs += clampedDt;
+          if (this.dyingTimerMs >= this.config.DEATH_ANIM_MS) {
+            this.state = GAME_STATE.GAME_OVER;
+            this.bus.emit('game:over', this.lastSummary || this.buildSummary());
+          }
+        }
+      }
+
+      getSnapshot() {
+        const stepMs = this.getStepMs();
+        const alpha = this.state === GAME_STATE.PLAYING
+          ? Math.max(0, Math.min(1, this.accumulatorMs / stepMs))
+          : 1;
+
+        return {
+          state: this.state,
+          cols: this.cols,
+          rows: this.rows,
+          segments: this.segments,
+          prevSegments: this.prevSegments,
+          direction: this.direction,
+          enemies: this.enemies,
+          kills: this.kills,
+          food: this.food,
+          foodSpawnAgeMs: this.foodSpawnAgeMs,
+          score: this.score,
+          bestScore: this.bestScore,
+          level: this.level,
+          alpha,
+          dyingProgress: Math.max(0, Math.min(1, this.dyingTimerMs / this.config.DEATH_ANIM_MS)),
+          hitPos: this.hitPos
+        };
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 6. PixiRenderer — 高效能渲染、發光貼圖、粒子池與轉場動畫層（由 Phaser 驅動）
+     * =========================================================================
+     */
+    class PixiRenderer {
+      constructor(container, config, eventBus) {
+        this.container = container;
+        this.config = config;
+        this.bus = eventBus;
+
+        this.width = 480;
+        this.height = 480;
+        this.cellSize = 20;
+        this.originX = 0;
+        this.originY = 0;
+        this.boardW = 400;
+        this.boardH = 400;
+        this.gridDirty = true;
+        this.timeSec = 0;
+
+        // 停用 PixiJS 自身 ticker，改由 Phaser 場景 update() 統一逐幀驅動
+        this.app = new window.PIXI.Application({
+          width: this.width,
+          height: this.height,
+          backgroundColor: this.config.COLORS.BG_DARK,
+          antialias: true,
+          resolution: Math.min(window.devicePixelRatio || 1, 2),
+          autoDensity: true,
+          autoStart: false
+        });
+        this.app.ticker.stop();
+
+        this.container.innerHTML = '';
+        this.container.appendChild(this.app.view);
+
+        // 建立預渲染徑向發光貼圖（免去外部圖片與昂貴 Shader）
+        this.glowTexture = this.createGlowTexture(64);
+        this.dotTexture = this.createGlowTexture(24);
+
+        // 建立世界容器與各功能圖層
+        this.world = new window.PIXI.Container();
+        this.ambientLayer = new window.PIXI.Container();
+        this.gridGraphics = new window.PIXI.Graphics();
+        this.radarGraphics = new window.PIXI.Graphics();
+        this.cursorGraphics = new window.PIXI.Graphics();
+        this.rippleGraphics = new window.PIXI.Graphics();
+        this.enemyGraphics = new window.PIXI.Graphics();
+        this.snakeGraphics = new window.PIXI.Graphics();
+        this.foodGraphics = new window.PIXI.Graphics();
+        this.particleLayer = new window.PIXI.Container();
+        this.textLayer = new window.PIXI.Container();
+        this.transitionGraphics = new window.PIXI.Graphics();
+
+        this.world.addChild(this.ambientLayer);
+        this.world.addChild(this.gridGraphics);
+        this.world.addChild(this.radarGraphics);
+        this.world.addChild(this.cursorGraphics);
+        this.world.addChild(this.rippleGraphics);
+        this.world.addChild(this.enemyGraphics);
+        this.world.addChild(this.snakeGraphics);
+        this.world.addChild(this.foodGraphics);
+        this.world.addChild(this.particleLayer);
+        this.world.addChild(this.textLayer);
+
+        this.app.stage.addChild(this.world);
+        this.app.stage.addChild(this.transitionGraphics);
+
+        // 環境微光粒子與光暈背景精靈
+        this.ambientHalo = new window.PIXI.Sprite(this.glowTexture);
+        this.ambientHalo.anchor.set(0.5);
+        this.ambientHalo.tint = this.config.COLORS.SNAKE_BODY_START;
+        this.ambientHalo.alpha = 0.08;
+        this.ambientHalo.blendMode = window.PIXI.BLEND_MODES.ADD;
+        this.ambientLayer.addChild(this.ambientHalo);
+
+        // 特效狀態與物件池
+        this.particles = [];
+        this.particlePool = [];
+        this.ripples = [];
+        this.energyPulses = [];
+        this.floatingTexts = [];
+
+        this.shakeIntensity = 0;
+        this.flashAlpha = 0;
+        this.flashColor = this.config.COLORS.SNAKE_HEAD;
+        this.glitchIntensity = 0;
+        this.deathShatterIndex = 0;
+        this.deathSegmentsCache = [];
+
+        this.cursorTarget = null;
+        this.lastCursorPos = null;
+        this.cursorAlpha = 0;
+
+        // 訂閱邏輯層事件以觸發對應特效
+        this.bindEvents();
+      }
+
+      /** 以離屏 Canvas 生成平滑徑向發光貼圖 */
+      createGlowTexture(size) {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const half = size / 2;
+        const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+        grad.addColorStop(0.28, 'rgba(255, 255, 255, 0.72)');
+        grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.16)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+        return window.PIXI.Texture.from(canvas);
+      }
+
+      bindEvents() {
+        this.bus.on('food:spawn', (pos) => {
+          const p = this.gridToPixel(pos.x, pos.y);
+          this.spawnRipple(p.x, p.y, this.cellSize * 1.4, this.config.COLORS.FOOD_MAIN, 0.45, 0.45);
+        });
+
+        this.bus.on('food:eat', (payload) => {
+          const p = this.gridToPixel(payload.x, payload.y);
+          this.spawnParticles(p.x, p.y, 18, this.config.COLORS.FOOD_MAIN, this.cellSize * 3.8);
+          this.spawnParticles(p.x, p.y, 8, this.config.COLORS.SNAKE_HEAD, this.cellSize * 2.6);
+          this.spawnRipple(p.x, p.y, this.cellSize * 2.4, this.config.COLORS.SNAKE_HEAD, 0.55, 0.75);
+          this.energyPulses.push({ progress: 0 });
+          this.shakeIntensity = Math.max(this.shakeIntensity, 2.8);
+          this.flashAlpha = Math.max(this.flashAlpha, 0.08);
+          this.flashColor = this.config.COLORS.SNAKE_HEAD;
+          this.spawnFloatingText(p.x, p.y - this.cellSize * 0.45, `+${payload.points}`, this.config.COLORS.SNAKE_HEAD);
+        });
+
+        this.bus.on('level:up', (payload) => {
+          this.spawnFloatingText(
+            this.originX + this.boardW / 2,
+            this.originY + this.boardH * 0.36,
+            `SPEED UP // LV.${payload.level}`,
+            this.config.COLORS.LEVEL_UP,
+            1.18
+          );
+          this.spawnRipple(
+            this.originX + this.boardW / 2,
+            this.originY + this.boardH / 2,
+            this.boardW * 0.65,
+            this.config.COLORS.LEVEL_UP,
+            0.7,
+            0.5
+          );
+          this.flashAlpha = Math.max(this.flashAlpha, 0.14);
+          this.flashColor = this.config.COLORS.LEVEL_UP;
+        });
+
+        this.bus.on('snake:die', (payload) => {
+          this.deathSegmentsCache = payload.segments || [];
+          this.deathShatterIndex = 0;
+          this.shakeIntensity = 11;
+          this.glitchIntensity = 1;
+          this.flashAlpha = 0.36;
+          this.flashColor = this.config.COLORS.BORDER_DANGER;
+          if (payload.pos) {
+            const p = this.gridToPixel(payload.pos.x, payload.pos.y);
+            this.spawnParticles(p.x, p.y, 28, this.config.COLORS.BORDER_DANGER, this.cellSize * 5.2);
+            this.spawnRipple(p.x, p.y, this.cellSize * 4.2, this.config.COLORS.BORDER_DANGER, 0.72, 0.9);
+          }
+          this.gridDirty = true;
+        });
+
+        this.bus.on('game:victory', () => {
+          const cx = this.originX + this.boardW / 2;
+          const cy = this.originY + this.boardH / 2;
+          this.spawnParticles(cx, cy, 48, this.config.COLORS.SNAKE_HEAD, this.boardW * 0.45);
+          this.spawnParticles(cx, cy, 32, this.config.COLORS.LEVEL_UP, this.boardW * 0.35);
+          this.flashAlpha = 0.25;
+          this.flashColor = this.config.COLORS.SNAKE_HEAD;
+        });
+
+        this.bus.on('enemy:spawn', (payload) => {
+          const p = this.gridToPixel(payload.head.x, payload.head.y);
+          this.spawnRipple(p.x, p.y, this.cellSize * 2.1, payload.palette.head, 0.52, 0.55);
+        });
+
+        this.bus.on('enemy:eat', (payload) => {
+          const p = this.gridToPixel(payload.x, payload.y);
+          this.spawnParticles(p.x, p.y, 10, payload.palette.head, this.cellSize * 2.6);
+          this.spawnRipple(p.x, p.y, this.cellSize * 1.4, payload.palette.head, 0.36, 0.42);
+        });
+
+        this.bus.on('enemy:eaten', (payload) => {
+          const impact = this.gridToPixel(payload.impact.x, payload.impact.y);
+          this.spawnRipple(impact.x, impact.y, this.cellSize * 3.1, payload.palette.head, 0.55, 0.85);
+          this.spawnRipple(impact.x, impact.y, this.cellSize * 2.2, this.config.COLORS.SNAKE_HEAD, 0.42, 0.72);
+          this.spawnParticles(impact.x, impact.y, 20, this.config.COLORS.SNAKE_HEAD, this.cellSize * 4.5);
+          for (let i = 0; i < payload.segments.length; i++) {
+            const sp = this.gridToPixel(payload.segments[i].x, payload.segments[i].y);
+            this.spawnParticles(sp.x, sp.y, 8, payload.palette.head, this.cellSize * 3.2);
+          }
+          this.energyPulses.push({ progress: 0 });
+          this.shakeIntensity = Math.max(this.shakeIntensity, 6.4);
+          this.flashAlpha = Math.max(this.flashAlpha, 0.16);
+          this.flashColor = payload.palette.head;
+          this.spawnFloatingText(
+            impact.x,
+            impact.y - this.cellSize * 0.65,
+            `EAT +${payload.points}`,
+            payload.palette.head,
+            1.14
+          );
+        });
+
+        this.bus.on('enemy:die', (payload) => {
+          for (let i = 0; i < payload.segments.length; i++) {
+            const sp = this.gridToPixel(payload.segments[i].x, payload.segments[i].y);
+            this.spawnParticles(sp.x, sp.y, 6, payload.palette.head, this.cellSize * 2.2);
+          }
+          if (payload.segments[0]) {
+            const hp = this.gridToPixel(payload.segments[0].x, payload.segments[0].y);
+            this.spawnRipple(hp.x, hp.y, this.cellSize * 1.8, payload.palette.head, 0.38, 0.42);
+          }
+        });
+
+        this.bus.on('game:reset', () => {
+          this.ripples = [];
+          this.energyPulses = [];
+          this.clearFloatingTexts();
+          this.shakeIntensity = 0;
+          this.flashAlpha = 0.12;
+          this.flashColor = this.config.COLORS.SNAKE_HEAD;
+          this.glitchIntensity = 0;
+          this.cursorTarget = null;
+          this.cursorAlpha = 0;
+          this.deathShatterIndex = 0;
+          this.deathSegmentsCache = [];
+          this.world.position.set(0, 0);
+          this.gridDirty = true;
+        });
+      }
+
+      /** 更新滑鼠跟隨目標準星座標（傳入 null 表示淡出隱藏） */
+      setCursorTarget(target) {
+        this.cursorTarget = target ? { x: target.x, y: target.y } : null;
+        if (this.cursorTarget) {
+          this.lastCursorPos = { x: target.x, y: target.y };
+        }
+      }
+
+      /** 響應容器尺寸變化 */
+      resize(width, height) {
+        const w = Math.max(180, Math.floor(width));
+        const h = Math.max(180, Math.floor(height));
+        this.width = w;
+        this.height = h;
+        this.app.renderer.resize(w, h);
+        this.recalculateMetrics(this.config.GRID_COLS, this.config.GRID_ROWS);
+        this.gridDirty = true;
+      }
+
+      recalculateMetrics(cols, rows) {
+        const pad = Math.max(10, Math.min(this.width, this.height) * 0.035);
+        const usableW = this.width - pad * 2;
+        const usableH = this.height - pad * 2;
+        this.cellSize = Math.floor(Math.min(usableW / cols, usableH / rows));
+        this.cellSize = Math.max(6, this.cellSize);
+        this.boardW = this.cellSize * cols;
+        this.boardH = this.cellSize * rows;
+        this.originX = Math.floor((this.width - this.boardW) / 2);
+        this.originY = Math.floor((this.height - this.boardH) / 2);
+      }
+
+      /** 網格座標轉 PixiJS 像素中心座標 */
+      gridToPixel(gx, gy) {
+        return {
+          x: this.originX + (gx + 0.5) * this.cellSize,
+          y: this.originY + (gy + 0.5) * this.cellSize
+        };
+      }
+
+      /** 線性色彩插值 */
+      lerpColor(c1, c2, t) {
+        const r1 = (c1 >> 16) & 0xff;
+        const g1 = (c1 >> 8) & 0xff;
+        const b1 = c1 & 0xff;
+        const r2 = (c2 >> 16) & 0xff;
+        const g2 = (c2 >> 8) & 0xff;
+        const b2 = c2 & 0xff;
+        const r = Math.round(r1 + (r2 - r1) * t);
+        const g = Math.round(g1 + (g2 - g1) * t);
+        const b = Math.round(b1 + (b2 - b1) * t);
+        return (r << 16) | (g << 8) | b;
+      }
+
+      spawnRipple(x, y, maxRadius, color, duration = 0.5, alpha = 0.6) {
+        this.ripples.push({ x, y, r: this.cellSize * 0.25, maxRadius, color, age: 0, duration, alpha });
+      }
+
+      spawnParticles(x, y, count, color, speed = 120) {
+        for (let i = 0; i < count; i++) {
+          let p = this.particlePool.pop();
+          if (!p) {
+            const sprite = new window.PIXI.Sprite(this.dotTexture);
+            sprite.anchor.set(0.5);
+            sprite.blendMode = window.PIXI.BLEND_MODES.ADD;
+            this.particleLayer.addChild(sprite);
+            p = { sprite, vx: 0, vy: 0, life: 0, maxLife: 0.5, size: 8 };
+          }
+          const angle = Math.random() * Math.PI * 2;
+          const spd = speed * (0.28 + Math.random() * 0.85);
+          p.vx = Math.cos(angle) * spd;
+          p.vy = Math.sin(angle) * spd;
+          p.life = 0;
+          p.maxLife = 0.28 + Math.random() * 0.42;
+          p.size = Math.max(4, this.cellSize * (0.24 + Math.random() * 0.42));
+          p.sprite.position.set(x, y);
+          p.sprite.tint = color;
+          p.sprite.alpha = 1;
+          p.sprite.visible = true;
+          p.sprite.width = p.size;
+          p.sprite.height = p.size;
+          this.particles.push(p);
+        }
+      }
+
+      spawnFloatingText(x, y, content, color, scale = 1) {
+        const style = new window.PIXI.TextStyle({
+          fontFamily: 'JetBrains Mono, Space Grotesk, monospace',
+          fontSize: Math.max(12, Math.round(this.cellSize * 0.68 * scale)),
+          fontWeight: '700',
+          fill: color,
+          dropShadow: true,
+          dropShadowColor: '#000000',
+          dropShadowBlur: 6,
+          dropShadowDistance: 0
+        });
+        const text = new window.PIXI.Text(content, style);
+        text.anchor.set(0.5);
+        text.position.set(x, y);
+        this.textLayer.addChild(text);
+        this.floatingTexts.push({ text, vy: -42, age: 0, maxAge: 0.78 });
+      }
+
+      clearFloatingTexts() {
+        for (let i = 0; i < this.floatingTexts.length; i++) {
+          this.textLayer.removeChild(this.floatingTexts[i].text);
+          this.floatingTexts[i].text.destroy();
+        }
+        this.floatingTexts = [];
+      }
+
+      /** 主渲染入口：由 Phaser 場景每幀同步呼叫 */
+      updateAndRender(snapshot, deltaMs) {
+        const dt = Math.min(0.05, Math.max(0.001, deltaMs / 1000));
+        this.timeSec += dt;
+
+        // 偵測網格尺寸變動時重算版面
+        if (this.lastCols !== snapshot.cols || this.lastRows !== snapshot.rows) {
+          this.lastCols = snapshot.cols;
+          this.lastRows = snapshot.rows;
+          this.recalculateMetrics(snapshot.cols, snapshot.rows);
+          this.gridDirty = true;
+        }
+
+        // 1. 螢幕震動衰減
+        if (this.shakeIntensity > 0.08) {
+          this.world.position.set(
+            (Math.random() - 0.5) * this.shakeIntensity * 2,
+            (Math.random() - 0.5) * this.shakeIntensity * 2
+          );
+          this.shakeIntensity *= Math.pow(0.04, dt);
+        } else {
+          this.shakeIntensity = 0;
+          this.world.position.set(0, 0);
+        }
+
+        // 2. 更新背景環境光暈位置（低調追蹤食物位置）
+        if (snapshot.food) {
+          const fp = this.gridToPixel(snapshot.food.x, snapshot.food.y);
+          this.ambientHalo.position.x += (fp.x - this.ambientHalo.position.x) * Math.min(1, dt * 3);
+          this.ambientHalo.position.y += (fp.y - this.ambientHalo.position.y) * Math.min(1, dt * 3);
+          const haloSize = this.boardW * 0.85 * (1 + 0.08 * Math.sin(this.timeSec * 2.5));
+          this.ambientHalo.width = haloSize;
+          this.ambientHalo.height = haloSize;
+          this.ambientHalo.tint = snapshot.state === GAME_STATE.DYING || snapshot.state === GAME_STATE.GAME_OVER
+            ? this.config.COLORS.BORDER_DANGER
+            : this.config.COLORS.SNAKE_BODY_START;
+        }
+
+        // 3. 繪製靜態快取網格地板
+        if (this.gridDirty) {
+          this.renderGrid(snapshot);
+          this.gridDirty = false;
+        }
+
+        // 4. 繪製雷達追蹤輔助格（蛇頭投影格 + 食物微光座標線）與滑鼠鎖定準星
+        this.renderRadar(snapshot);
+        this.renderCursorGuide(snapshot, dt);
+
+        // 5. 繪製擴散光環
+        this.renderRipples(dt);
+
+        // 6. 繪製食物與生成動畫
+        this.renderFood(snapshot);
+
+        // 7. 繪製周圍 AI 敵蛇（頭部微脈衝提示可吃，尾部深色提示危險）
+        this.renderEnemies(snapshot);
+
+        // 8. 繪製平滑插值玩家蛇身與消化光波
+        this.renderSnake(snapshot, dt);
+
+        // 9. 更新粒子與浮動分數文字
+        this.renderParticles(dt);
+        this.renderFloatingTexts(dt);
+
+        // 10. 繪製轉場閃光與 Game Over Glitch 掃描線
+        this.renderTransitionFX(snapshot, dt);
+
+        // 11. 執行實際 PixiJS 繪製
+        this.app.renderer.render(this.app.stage);
+      }
+
+      renderGrid(snapshot) {
+        const g = this.gridGraphics;
+        g.clear();
+
+        const isDanger = snapshot.state === GAME_STATE.DYING || snapshot.state === GAME_STATE.GAME_OVER;
+        const borderColor = isDanger ? this.config.COLORS.BORDER_DANGER : this.config.COLORS.BORDER_SAFE;
+
+        // 棋盤深色微光底板
+        g.beginFill(0x060c1b, 0.96);
+        g.drawRoundedRect(this.originX, this.originY, this.boardW, this.boardH, 10);
+        g.endFill();
+
+        // 交替極淡科技方塊
+        g.beginFill(0x0c1830, 0.42);
+        for (let y = 0; y < snapshot.rows; y++) {
+          for (let x = 0; x < snapshot.cols; x++) {
+            if ((x + y) % 2 === 0) {
+              g.drawRect(
+                this.originX + x * this.cellSize,
+                this.originY + y * this.cellSize,
+                this.cellSize,
+                this.cellSize
+              );
+            }
+          }
+        }
+        g.endFill();
+
+        // 細網格線
+        for (let x = 1; x < snapshot.cols; x++) {
+          const isMajor = x % 4 === 0;
+          g.lineStyle(1, isMajor ? this.config.COLORS.GRID_MAJOR : this.config.COLORS.GRID_LINE, isMajor ? 0.5 : 0.34);
+          const px = this.originX + x * this.cellSize;
+          g.moveTo(px, this.originY);
+          g.lineTo(px, this.originY + this.boardH);
+        }
+        for (let y = 1; y < snapshot.rows; y++) {
+          const isMajor = y % 4 === 0;
+          g.lineStyle(1, isMajor ? this.config.COLORS.GRID_MAJOR : this.config.COLORS.GRID_LINE, isMajor ? 0.5 : 0.34);
+          const py = this.originY + y * this.cellSize;
+          g.moveTo(this.originX, py);
+          g.lineTo(this.originX + this.boardW, py);
+        }
+
+        // 外框微發光邊線
+        g.lineStyle(2, borderColor, isDanger ? 0.65 : 0.36);
+        g.drawRoundedRect(this.originX, this.originY, this.boardW, this.boardH, 10);
+
+        // 四角科技 L 型強化 bracket
+        const bracket = Math.max(12, this.cellSize * 0.72);
+        g.lineStyle(2.5, borderColor, 0.92);
+        const x0 = this.originX - 1;
+        const y0 = this.originY - 1;
+        const x1 = this.originX + this.boardW + 1;
+        const y1 = this.originY + this.boardH + 1;
+
+        g.moveTo(x0, y0 + bracket); g.lineTo(x0, y0); g.lineTo(x0 + bracket, y0);
+        g.moveTo(x1 - bracket, y0); g.lineTo(x1, y0); g.lineTo(x1, y0 + bracket);
+        g.moveTo(x0, y1 - bracket); g.lineTo(x0, y1); g.lineTo(x0 + bracket, y1);
+        g.moveTo(x1 - bracket, y1); g.lineTo(x1, y1); g.lineTo(x1, y1 - bracket);
+      }
+
+      renderRadar(snapshot) {
+        const g = this.radarGraphics;
+        g.clear();
+
+        // 食物十字淡座標線（極簡科技定位感）
+        if (snapshot.food && snapshot.state === GAME_STATE.PLAYING) {
+          const fp = this.gridToPixel(snapshot.food.x, snapshot.food.y);
+          g.lineStyle(1, this.config.COLORS.FOOD_MAIN, 0.065);
+          g.moveTo(this.originX, fp.y);
+          g.lineTo(this.originX + this.boardW, fp.y);
+          g.moveTo(fp.x, this.originY);
+          g.lineTo(fp.x, this.originY + this.boardH);
+        }
+      }
+
+      /** 繪製滑鼠跟隨鎖定準星與微光引導線 */
+      renderCursorGuide(snapshot, dt) {
+        const g = this.cursorGraphics;
+        g.clear();
+
+        const active = snapshot.state === GAME_STATE.PLAYING && Boolean(this.cursorTarget);
+        const fadeSpeed = active ? 10 : 6;
+        this.cursorAlpha += ((active ? 1 : 0) - this.cursorAlpha) * Math.min(1, dt * fadeSpeed);
+
+        if (this.cursorAlpha < 0.02 || !this.lastCursorPos || !snapshot.segments.length) return;
+
+        const target = this.lastCursorPos;
+        const head = snapshot.segments[0];
+        const prev = snapshot.prevSegments[0] || head;
+        const hx = prev.x + (head.x - prev.x) * snapshot.alpha;
+        const hy = prev.y + (head.y - prev.y) * snapshot.alpha;
+        const headPx = this.gridToPixel(hx, hy);
+
+        // 蛇頭至游標目標的微光導引虛線
+        const dx = target.x - headPx.x;
+        const dy = target.y - headPx.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > this.cellSize * 0.6) {
+          const segLen = 6;
+          const gapLen = 6;
+          const step = segLen + gapLen;
+          const ux = dx / dist;
+          const uy = dy / dist;
+          g.lineStyle(1.2, this.config.COLORS.SNAKE_HEAD, 0.16 * this.cursorAlpha);
+          for (let d = this.cellSize * 0.45; d < dist - 10; d += step) {
+            const end = Math.min(d + segLen, dist - 10);
+            g.moveTo(headPx.x + ux * d, headPx.y + uy * d);
+            g.lineTo(headPx.x + ux * end, headPx.y + uy * end);
+          }
+        }
+
+        // 旋轉四角科技準星
+        const r = Math.max(7, this.cellSize * 0.34) * (1 + 0.08 * Math.sin(this.timeSec * 6));
+        const arm = r * 0.42;
+        const rot = this.timeSec * 1.6;
+        g.lineStyle(1.5, this.config.COLORS.SNAKE_HEAD, 0.62 * this.cursorAlpha);
+        for (let i = 0; i < 4; i++) {
+          const a = rot + i * (Math.PI / 2);
+          const cx = target.x + Math.cos(a) * r;
+          const cy = target.y + Math.sin(a) * r;
+          const tx = -Math.sin(a) * arm;
+          const ty = Math.cos(a) * arm;
+          g.moveTo(cx - tx, cy - ty);
+          g.lineTo(cx + tx, cy + ty);
+        }
+
+        g.lineStyle(0);
+        g.beginFill(this.config.COLORS.SNAKE_HEAD, 0.72 * this.cursorAlpha);
+        g.drawCircle(target.x, target.y, 2.2);
+        g.endFill();
+      }
+
+      renderRipples(dt) {
+        const g = this.rippleGraphics;
+        g.clear();
+        for (let i = this.ripples.length - 1; i >= 0; i--) {
+          const r = this.ripples[i];
+          r.age += dt;
+          if (r.age >= r.duration) {
+            this.ripples.splice(i, 1);
+            continue;
+          }
+          const t = r.age / r.duration;
+          const ease = 1 - Math.pow(1 - t, 3);
+          const radius = r.r + (r.maxRadius - r.r) * ease;
+          const alpha = r.alpha * (1 - t);
+          g.lineStyle(Math.max(1, 2.5 * (1 - t)), r.color, alpha);
+          g.drawCircle(r.x, r.y, radius);
+        }
+      }
+
+      renderFood(snapshot) {
+        const g = this.foodGraphics;
+        g.clear();
+        if (!snapshot.food) return;
+
+        const fp = this.gridToPixel(snapshot.food.x, snapshot.food.y);
+        const spawnT = Math.min(1, snapshot.foodSpawnAgeMs / this.config.FOOD_SPAWN_ANIM_MS);
+
+        // 彈性放大進場曲線 (easeOutBack)
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        const scalePop = spawnT >= 1
+          ? 1
+          : 1 + c3 * Math.pow(spawnT - 1, 3) + c1 * Math.pow(spawnT - 1, 2);
+
+        const pulse = 1 + 0.08 * Math.sin(this.timeSec * 6.5);
+        const baseR = this.cellSize * 0.34 * scalePop * pulse;
+
+        // 生成期間收斂準星環
+        if (spawnT < 1) {
+          const ringR = this.cellSize * (1.3 - 0.85 * spawnT);
+          g.lineStyle(1.6, this.config.COLORS.FOOD_RING, (1 - spawnT) * 0.85);
+          g.drawCircle(fp.x, fp.y, ringR);
+        }
+
+        // 外層柔和發光圈
+        g.lineStyle(0);
+        g.beginFill(this.config.COLORS.FOOD_MAIN, 0.22);
+        g.drawCircle(fp.x, fp.y, baseR * 1.75);
+        g.endFill();
+
+        // 旋轉軌道微粒電子
+        const orbitR = this.cellSize * 0.44 * scalePop;
+        for (let i = 0; i < 2; i++) {
+          const ang = this.timeSec * 3.8 + i * Math.PI;
+          g.beginFill(this.config.COLORS.FOOD_RING, 0.9);
+          g.drawCircle(fp.x + Math.cos(ang) * orbitR, fp.y + Math.sin(ang) * orbitR, Math.max(1.5, this.cellSize * 0.08));
+          g.endFill();
+        }
+
+        // 主體菱形／圓核
+        g.beginFill(this.config.COLORS.FOOD_MAIN, 0.98);
+        g.drawCircle(fp.x, fp.y, baseR);
+        g.endFill();
+
+        // 中心高光核心
+        g.beginFill(this.config.COLORS.FOOD_CORE, 0.92);
+        g.drawCircle(fp.x - baseR * 0.2, fp.y - baseR * 0.2, Math.max(1.8, baseR * 0.42));
+        g.endFill();
+      }
+
+      /** 繪製所有存活中的 AI 敵蛇，強化頭部目標辨識與尾巴警示層次 */
+      renderEnemies(snapshot) {
+        const g = this.enemyGraphics;
+        g.clear();
+        const enemies = snapshot.enemies;
+        if (!enemies || enemies.length === 0) return;
+
+        const baseDim = snapshot.state === GAME_STATE.GAME_OVER ? 0.36 : 1;
+
+        for (let e = 0; e < enemies.length; e++) {
+          const ai = enemies[e];
+          const segs = ai.segments;
+          if (!segs || segs.length === 0) continue;
+
+          const pal = ai.palette;
+          const spawnRatio = Math.min(1, ai.spawnAgeMs / 450);
+          const popScale = spawnRatio < 1 ? 0.45 + 0.55 * (1 - Math.pow(1 - spawnRatio, 3)) : 1;
+          const alphaMul = baseDim * (0.25 + 0.75 * spawnRatio);
+
+          const points = [];
+          for (let i = 0; i < segs.length; i++) {
+            const cur = segs[i];
+            const prev = ai.prevSegments[i] || cur;
+            const ix = prev.x + (cur.x - prev.x) * snapshot.alpha;
+            const iy = prev.y + (cur.y - prev.y) * snapshot.alpha;
+            points.push(this.gridToPixel(ix, iy));
+          }
+
+          const thick = this.cellSize * 0.72 * popScale;
+          const glowThick = this.cellSize * 1.05 * popScale;
+
+          // 外圍柔和光暈路徑
+          if (points.length >= 2) {
+            g.lineStyle({
+              width: glowThick,
+              color: pal.glow,
+              alpha: 0.1 * alphaMul,
+              cap: window.PIXI.LINE_CAP.ROUND,
+              join: window.PIXI.LINE_JOIN.ROUND
+            });
+            g.moveTo(points[0].x, points[0].y);
+            for (let i = 1; i < points.length; i++) {
+              g.lineTo(points[i].x, points[i].y);
+            }
+          }
+
+          // 從尾到頭繪製蛇身（尾部偏暗以凸顯危險區段）
+          for (let i = points.length - 1; i >= 0; i--) {
+            const p = points[i];
+            const ratio = points.length > 1 ? i / (points.length - 1) : 0;
+            const isHead = i === 0;
+            const size = thick * (isHead ? 1.08 : 0.96 - ratio * 0.28);
+            const half = size / 2;
+            const color = isHead ? pal.head : this.lerpColor(pal.bodyStart, pal.bodyEnd, ratio);
+
+            if (i > 0) {
+              const nextP = points[i - 1];
+              g.lineStyle({
+                width: size * 0.86,
+                color,
+                alpha: 0.9 * alphaMul,
+                cap: window.PIXI.LINE_CAP.ROUND
+              });
+              g.moveTo(p.x, p.y);
+              g.lineTo(nextP.x, nextP.y);
+            }
+
+            g.lineStyle(0);
+            g.beginFill(color, (isHead ? 0.98 : 0.88) * alphaMul);
+            g.drawRoundedRect(p.x - half, p.y - half, size, size, size * (isHead ? 0.38 : 0.28));
+            g.endFill();
+
+            // 蛇身／尾巴內側微斜警示點
+            if (!isHead && size > 9) {
+              g.beginFill(0x040814, 0.36 * alphaMul);
+              g.drawCircle(p.x, p.y, size * 0.16);
+              g.endFill();
+            }
+          }
+
+          // 頭部目標光環與銳利雙眼（提示玩家「碰到頭可吃掉對方」）
+          const head = points[0];
+          const ringPulse = 1 + 0.1 * Math.sin(this.timeSec * 7 + ai.id);
+          g.lineStyle(1.5, pal.head, 0.56 * alphaMul);
+          g.drawCircle(head.x, head.y, this.cellSize * 0.52 * popScale * ringPulse);
+
+          const dir = ai.direction;
+          const fx = dir.x;
+          const fy = dir.y;
+          const px = -fy;
+          const py = fx;
+          const forward = this.cellSize * 0.15 * popScale;
+          const spread = this.cellSize * 0.16 * popScale;
+          const eyeR = Math.max(1.6, this.cellSize * 0.08 * popScale);
+
+          g.lineStyle(0);
+          g.beginFill(0x070a14, 0.95 * alphaMul);
+          g.drawCircle(head.x + fx * forward + px * spread, head.y + fy * forward + py * spread, eyeR * 1.35);
+          g.drawCircle(head.x + fx * forward - px * spread, head.y + fy * forward - py * spread, eyeR * 1.35);
+          g.endFill();
+
+          g.beginFill(0xffffff, 0.92 * alphaMul);
+          g.drawCircle(head.x + fx * forward + px * spread, head.y + fy * forward + py * spread, eyeR * 0.65);
+          g.drawCircle(head.x + fx * forward - px * spread, head.y + fy * forward - py * spread, eyeR * 0.65);
+          g.endFill();
+        }
+      }
+
+      renderSnake(snapshot, dt) {
+        const g = this.snakeGraphics;
+        g.clear();
+        const segs = snapshot.segments;
+        if (!segs || segs.length === 0) return;
+
+        // 死亡碎裂進度：依序將蛇節爆裂為粒子
+        if (snapshot.state === GAME_STATE.DYING && this.deathSegmentsCache.length > 0) {
+          const targetIdx = Math.floor(snapshot.dyingProgress * this.deathSegmentsCache.length);
+          while (this.deathShatterIndex <= targetIdx && this.deathShatterIndex < this.deathSegmentsCache.length) {
+            const s = this.deathSegmentsCache[this.deathShatterIndex];
+            const p = this.gridToPixel(s.x, s.y);
+            this.spawnParticles(p.x, p.y, 7, this.config.COLORS.BORDER_DANGER, this.cellSize * 2.5);
+            this.deathShatterIndex += 1;
+          }
+        }
+
+        // 推進消化能量光波
+        for (let i = this.energyPulses.length - 1; i >= 0; i--) {
+          this.energyPulses[i].progress += dt * 2.2;
+          if (this.energyPulses[i].progress >= 1) {
+            this.energyPulses.splice(i, 1);
+          }
+        }
+
+        const isDying = snapshot.state === GAME_STATE.DYING;
+        const isGameOver = snapshot.state === GAME_STATE.GAME_OVER;
+        const points = [];
+        for (let i = 0; i < segs.length; i++) {
+          const cur = segs[i];
+          const prev = snapshot.prevSegments[i] || cur;
+          const ix = prev.x + (cur.x - prev.x) * snapshot.alpha;
+          const iy = prev.y + (cur.y - prev.y) * snapshot.alpha;
+          points.push(this.gridToPixel(ix, iy));
+        }
+
+        const visibleStart = isDying ? Math.min(points.length, this.deathShatterIndex) : 0;
+        if (isGameOver) {
+          return;
+        }
+
+        const thick = this.cellSize * 0.78;
+        const glowThick = this.cellSize * 1.18;
+
+        // 1. 連續霓虹外發光軌跡層
+        if (points.length - visibleStart >= 2) {
+          g.lineStyle({
+            width: glowThick,
+            color: isDying ? this.config.COLORS.BORDER_DANGER : this.config.COLORS.SNAKE_GLOW,
+            alpha: isDying ? 0.12 : 0.14,
+            cap: window.PIXI.LINE_CAP.ROUND,
+            join: window.PIXI.LINE_JOIN.ROUND
+          });
+          g.moveTo(points[visibleStart].x, points[visibleStart].y);
+          for (let i = visibleStart + 1; i < points.length; i++) {
+            g.lineTo(points[i].x, points[i].y);
+          }
+        }
+
+        // 2. 逐節漸層繪製主體（從尾到頭讓蛇頭覆蓋在最上層）
+        for (let i = points.length - 1; i >= visibleStart; i--) {
+          const p = points[i];
+          const ratio = points.length > 1 ? i / (points.length - 1) : 0;
+          const segScale = 1 - ratio * 0.24;
+          const size = thick * segScale;
+          const half = size / 2;
+
+          let color = this.lerpColor(this.config.COLORS.SNAKE_BODY_START, this.config.COLORS.SNAKE_BODY_END, ratio);
+          if (i === 0) color = this.config.COLORS.SNAKE_HEAD;
+          if (isDying) color = this.lerpColor(this.config.COLORS.BORDER_DANGER, 0x6b1035, ratio);
+
+          // 消化能量光波經過該節時提亮放大
+          let pulseBoost = 0;
+          for (let k = 0; k < this.energyPulses.length; k++) {
+            const dist = Math.abs(this.energyPulses[k].progress - ratio);
+            if (dist < 0.16) {
+              pulseBoost = Math.max(pulseBoost, 1 - dist / 0.16);
+            }
+          }
+          if (pulseBoost > 0) {
+            color = this.lerpColor(color, 0xffffff, pulseBoost * 0.65);
+          }
+
+          const finalSize = size * (1 + pulseBoost * 0.18);
+          const finalHalf = finalSize / 2;
+
+          // 連接線段填補拐角與間隙
+          if (i > visibleStart) {
+            const nextP = points[i - 1];
+            g.lineStyle({
+              width: finalSize * 0.9,
+              color,
+              alpha: 0.96,
+              cap: window.PIXI.LINE_CAP.ROUND
+            });
+            g.moveTo(p.x, p.y);
+            g.lineTo(nextP.x, nextP.y);
+          }
+
+          g.lineStyle(0);
+          g.beginFill(color, 0.98);
+          g.drawRoundedRect(p.x - finalHalf, p.y - finalHalf, finalSize, finalSize, finalSize * 0.34);
+          g.endFill();
+
+          // 內部科技脊線高光
+          if (i > 0 && finalSize > 10) {
+            g.beginFill(0xffffff, 0.22 + pulseBoost * 0.3);
+            g.drawRoundedRect(
+              p.x - finalHalf * 0.42,
+              p.y - finalHalf * 0.42,
+              finalSize * 0.42,
+              finalSize * 0.42,
+              finalSize * 0.14
+            );
+            g.endFill();
+          }
+        }
+
+        // 3. 繪製蛇頭科技雙眼（依移動方向旋轉）
+        if (visibleStart === 0 && points.length > 0 && !isDying) {
+          const head = points[0];
+          const dir = snapshot.direction;
+          const fx = dir.x;
+          const fy = dir.y;
+          const px = -fy;
+          const py = fx;
+          const forward = this.cellSize * 0.16;
+          const spread = this.cellSize * 0.17;
+          const eyeR = Math.max(1.8, this.cellSize * 0.085);
+
+          g.lineStyle(0);
+          g.beginFill(0x04101f, 0.95);
+          g.drawCircle(head.x + fx * forward + px * spread, head.y + fy * forward + py * spread, eyeR * 1.35);
+          g.drawCircle(head.x + fx * forward - px * spread, head.y + fy * forward - py * spread, eyeR * 1.35);
+          g.endFill();
+
+          g.beginFill(0xffffff, 0.95);
+          g.drawCircle(head.x + fx * forward + px * spread, head.y + fy * forward + py * spread, eyeR * 0.72);
+          g.drawCircle(head.x + fx * forward - px * spread, head.y + fy * forward - py * spread, eyeR * 0.72);
+          g.endFill();
+        }
+      }
+
+      renderParticles(dt) {
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            p.sprite.visible = false;
+            this.particles.splice(i, 1);
+            this.particlePool.push(p);
+            continue;
+          }
+          const t = p.life / p.maxLife;
+          p.sprite.x += p.vx * dt;
+          p.sprite.y += p.vy * dt;
+          p.vx *= Math.pow(0.18, dt);
+          p.vy *= Math.pow(0.18, dt);
+          p.sprite.alpha = 1 - t;
+          const scale = p.size * (1 - t * 0.55);
+          p.sprite.width = scale;
+          p.sprite.height = scale;
+        }
+      }
+
+      renderFloatingTexts(dt) {
+        for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+          const ft = this.floatingTexts[i];
+          ft.age += dt;
+          if (ft.age >= ft.maxAge) {
+            this.textLayer.removeChild(ft.text);
+            ft.text.destroy();
+            this.floatingTexts.splice(i, 1);
+            continue;
+          }
+          const t = ft.age / ft.maxAge;
+          ft.text.y += ft.vy * dt * (1 - t * 0.4);
+          ft.text.alpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
+          const s = t < 0.16 ? 0.75 + (t / 0.16) * 0.35 : 1.0 + (t - 0.16) * 0.08;
+          ft.text.scale.set(s);
+        }
+      }
+
+      renderTransitionFX(snapshot, dt) {
+        const g = this.transitionGraphics;
+        g.clear();
+
+        // 畫面閃光層（吃食物、升級、碰撞）
+        if (this.flashAlpha > 0.004) {
+          g.beginFill(this.flashColor, this.flashAlpha);
+          g.drawRect(0, 0, this.width, this.height);
+          g.endFill();
+          this.flashAlpha *= Math.pow(0.03, dt);
+        } else {
+          this.flashAlpha = 0;
+        }
+
+        // Game Over 轉場 Glitch 橫向掃描線與斷訊切片
+        if (this.glitchIntensity > 0.02 || snapshot.state === GAME_STATE.DYING) {
+          const intensity = Math.max(this.glitchIntensity, snapshot.state === GAME_STATE.DYING ? 0.45 : 0);
+          const sliceCount = 4 + Math.floor(intensity * 6);
+          for (let i = 0; i < sliceCount; i++) {
+            const sy = Math.random() * this.height;
+            const sh = 2 + Math.random() * 10;
+            const color = i % 2 === 0 ? this.config.COLORS.BORDER_DANGER : this.config.COLORS.SNAKE_HEAD;
+            g.beginFill(color, 0.08 * intensity);
+            g.drawRect(0, sy, this.width, sh);
+            g.endFill();
+          }
+
+          g.beginFill(0x000000, 0.16 * intensity);
+          for (let y = 0; y < this.height; y += 6) {
+            g.drawRect(0, y, this.width, 2);
+          }
+          g.endFill();
+
+          this.glitchIntensity *= Math.pow(0.18, dt);
+        } else {
+          this.glitchIntensity = 0;
+        }
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 7. SnakeGameScene — Phaser 3 場景架構（管理輸入緩衝、滑鼠/觸控與主循環）
+     * =========================================================================
+     */
+    class SnakeGameScene extends Phaser.Scene {
+      constructor(deps = {}) {
+        super({ key: 'SnakeGameScene' });
+        this.deps = deps;
+        this.sim = deps.simulation;
+        this.rendererBridge = deps.pixiRenderer;
+        this.bus = deps.eventBus;
+        this.audio = deps.audio;
+        this.ui = deps.ui;
+
+        this.pointerDownPos = null;
+        this.isSwiping = false;
+        this.swipeTriggered = false;
+        this.pointerType = 'mouse';
+        this.lastInputMethod = 'keyboard';
+        this.mouseTarget = null;
+        this.mouseTargetActive = false;
+        this.lastMousePos = null;
+        this.hoverQueued = false;
+
+        this.boundWindowPointerUp = () => this.resetPointerDrag();
+        this.boundCanvasMouseLeave = () => {
+          if (!this.isSwiping) {
+            this.mouseTargetActive = false;
+            if (this.rendererBridge) this.rendererBridge.setCursorTarget(null);
+          }
+        };
+        this.boundResetState = () => this.resetInputState();
+        this.boundSimTick = () => { this.hoverQueued = false; };
+        this.boundManualInput = () => {
+          this.lastInputMethod = 'touch';
+          this.mouseTargetActive = false;
+          this.hoverQueued = false;
+          if (this.rendererBridge) this.rendererBridge.setCursorTarget(null);
+        };
+        this.boundMouseModeChange = (mode) => {
+          if (mode !== 'FOLLOW') {
+            this.mouseTargetActive = false;
+            this.hoverQueued = false;
+            if (this.rendererBridge) this.rendererBridge.setCursorTarget(null);
+          }
+        };
+      }
+
+      init(data) {
+        const src = (data && data.eventBus) ? data : this.deps;
+        this.sim = src.simulation;
+        this.rendererBridge = src.pixiRenderer;
+        this.bus = src.eventBus;
+        this.audio = src.audio;
+        this.ui = src.ui;
+      }
+
+      create() {
+        // 1. 建立鍵盤映射（方向鍵、WASD、功能鍵）
+        this.cursors = this.input.keyboard.createCursorKeys();
+        const K = Phaser.Input.Keyboard.KeyCodes;
+        this.keysWASD = this.input.keyboard.addKeys({
+          W: K.W,
+          A: K.A,
+          S: K.S,
+          D: K.D
+        });
+        this.keySpace = this.input.keyboard.addKey(K.SPACE);
+        this.keyP = this.input.keyboard.addKey(K.P);
+        this.keyR = this.input.keyboard.addKey(K.R);
+        this.keyEnter = this.input.keyboard.addKey(K.ENTER);
+
+        this.keyMap = [
+          { dir: 'UP',    key: () => this.cursors.up },
+          { dir: 'UP',    key: () => this.keysWASD.W },
+          { dir: 'DOWN',  key: () => this.cursors.down },
+          { dir: 'DOWN',  key: () => this.keysWASD.S },
+          { dir: 'LEFT',  key: () => this.cursors.left },
+          { dir: 'LEFT',  key: () => this.keysWASD.A },
+          { dir: 'RIGHT', key: () => this.cursors.right },
+          { dir: 'RIGHT', key: () => this.keysWASD.D }
+        ];
+
+        // 2. 綁定 Phaser Pointer 事件（同時支援滑鼠跟隨、點擊轉向與拖曳／觸控滑動）
+        this.input.on('pointerdown', (pointer) => {
+          this.audio.unlock();
+          const pos = this.getLocalPointerPos(pointer);
+          this.pointerType = (pointer.event && pointer.event.pointerType) || 'mouse';
+          this.pointerDownPos = pos;
+          this.isSwiping = true;
+          this.swipeTriggered = false;
+        });
+
+        this.input.on('pointermove', (pointer) => {
+          const pos = this.getLocalPointerPos(pointer);
+          const pType = (pointer.event && pointer.event.pointerType) || (this.isSwiping ? this.pointerType : 'mouse');
+          this.pointerType = pType;
+
+          // 模式 A：按住滑鼠拖曳或手指觸控滑動
+          if (this.isSwiping && this.pointerDownPos) {
+            if (this.sim.state !== GAME_STATE.PLAYING) return;
+
+            const dx = pos.x - this.pointerDownPos.x;
+            const dy = pos.y - this.pointerDownPos.y;
+            if (Math.hypot(dx, dy) >= GAME_CONFIG.SWIPE_THRESHOLD_PX) {
+              const dir = Math.abs(dx) > Math.abs(dy)
+                ? (dx > 0 ? 'RIGHT' : 'LEFT')
+                : (dy > 0 ? 'DOWN' : 'UP');
+
+              this.lastInputMethod = pType === 'touch' ? 'touch' : 'mouse';
+              this.mouseTargetActive = false;
+              this.hoverQueued = false;
+              this.rendererBridge.setCursorTarget(null);
+              this.sim.queueDirection(dir);
+              this.swipeTriggered = true;
+              // 更新錨點支援不抬起手指／滑鼠連續轉彎
+              this.pointerDownPos = pos;
+            }
+            return;
+          }
+
+          // 模式 B：滑鼠免按鍵懸停跟隨
+          if (pType !== 'touch' && GAME_CONFIG.MOUSE_MODE === 'FOLLOW' && this.sim.state === GAME_STATE.PLAYING) {
+            if (!this.lastMousePos) {
+              this.lastMousePos = pos;
+              return;
+            }
+            const movedDist = Math.hypot(pos.x - this.lastMousePos.x, pos.y - this.lastMousePos.y);
+            if (this.lastInputMethod !== 'mouse' && movedDist < GAME_CONFIG.MOUSE_WAKE_PX) {
+              return;
+            }
+            if (movedDist >= 1.5) {
+              this.lastMousePos = pos;
+              this.lastInputMethod = 'mouse';
+              this.mouseTarget = pos;
+              this.mouseTargetActive = true;
+              this.rendererBridge.setCursorTarget(pos);
+              this.updateMouseFollow(true);
+            }
+          }
+        });
+
+        this.input.on('pointerup', (pointer) => {
+          const pos = this.getLocalPointerPos(pointer);
+          const wasClickOrTap = this.isSwiping && !this.swipeTriggered;
+          const pType = (pointer.event && pointer.event.pointerType) || this.pointerType;
+          this.resetPointerDrag();
+
+          // 模式 C：短按／點擊畫布轉向（未超過滑動閾值）
+          if (wasClickOrTap && this.sim.state === GAME_STATE.PLAYING) {
+            this.lastInputMethod = pType === 'touch' ? 'touch' : 'mouse';
+            this.hoverQueued = false;
+            const { dir } = this.resolveDirectionToward(pos.x, pos.y, {
+              allowOppositeFallback: true,
+              isHover: false
+            });
+            if (dir) this.sim.queueDirection(dir);
+
+            if (pType !== 'touch' && GAME_CONFIG.MOUSE_MODE === 'FOLLOW') {
+              this.mouseTarget = pos;
+              this.mouseTargetActive = true;
+              this.lastMousePos = pos;
+              this.rendererBridge.setCursorTarget(pos);
+            }
+          }
+        });
+
+        this.input.on('pointerupoutside', () => this.resetPointerDrag());
+
+        // 監聽視窗釋放與滑鼠離開畫布，避免拖曳狀態卡住
+        window.addEventListener('pointerup', this.boundWindowPointerUp);
+        window.addEventListener('pointercancel', this.boundWindowPointerUp);
+        if (this.game && this.game.canvas) {
+          this.game.canvas.addEventListener('mouseleave', this.boundCanvasMouseLeave);
+        }
+
+        // 訂閱邏輯與設定事件並於場景銷毀時清理
+        this.bus.on('game:reset', this.boundResetState);
+        this.bus.on('sim:tick', this.boundSimTick);
+        this.bus.on('input:manual', this.boundManualInput);
+        this.bus.on('config:mouse_mode', this.boundMouseModeChange);
+
+        const cleanup = () => {
+          window.removeEventListener('pointerup', this.boundWindowPointerUp);
+          window.removeEventListener('pointercancel', this.boundWindowPointerUp);
+          if (this.game && this.game.canvas) {
+            this.game.canvas.removeEventListener('mouseleave', this.boundCanvasMouseLeave);
+          }
+          this.bus.off('game:reset', this.boundResetState);
+          this.bus.off('sim:tick', this.boundSimTick);
+          this.bus.off('input:manual', this.boundManualInput);
+          this.bus.off('config:mouse_mode', this.boundMouseModeChange);
+        };
+        this.events.once('shutdown', cleanup);
+        this.events.once('destroy', cleanup);
+
+        // 通知系統架構初始化完成
+        this.bus.emit('engine:ready');
+      }
+
+      /** 將瀏覽器事件座標穩定換算為 PixiJS 畫布座標（避免 iframe 縮放偏移） */
+      getLocalPointerPos(pointer) {
+        const ev = pointer && pointer.event;
+        if (ev && typeof ev.clientX === 'number' && this.game && this.game.canvas) {
+          const rect = this.game.canvas.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            return {
+              x: (ev.clientX - rect.left) * (this.rendererBridge.width / rect.width),
+              y: (ev.clientY - rect.top) * (this.rendererBridge.height / rect.height)
+            };
+          }
+        }
+        return { x: pointer.x, y: pointer.y };
+      }
+
+      resetPointerDrag() {
+        this.isSwiping = false;
+        this.pointerDownPos = null;
+        this.swipeTriggered = false;
+      }
+
+      resetInputState() {
+        this.resetPointerDrag();
+        this.mouseTarget = null;
+        this.mouseTargetActive = false;
+        this.lastMousePos = null;
+        this.hoverQueued = false;
+        if (this.rendererBridge) this.rendererBridge.setCursorTarget(null);
+      }
+
+      /** 檢查指定方向下一步是否不會立即撞牆、自撞或撞到敵蛇尾巴 */
+      isSafeStep(dirName) {
+        const d = DIRECTIONS[dirName];
+        if (!d || !this.sim.segments.length) return false;
+        const head = this.sim.segments[0];
+        const nx = head.x + d.x;
+        const ny = head.y + d.y;
+        if (nx < 0 || nx >= this.sim.cols || ny < 0 || ny >= this.sim.rows) return false;
+        const limit = this.sim.segments.length - 1;
+        for (let i = 0; i < limit; i++) {
+          if (this.sim.segments[i].x === nx && this.sim.segments[i].y === ny) return false;
+        }
+        // 避開敵蛇身體與尾巴（允許朝敵蛇頭部轉向以吃掉對方）
+        for (let e = 0; e < this.sim.enemies.length; e++) {
+          const segs = this.sim.enemies[e].segments;
+          for (let i = 1; i < segs.length - 1; i++) {
+            if (segs[i].x === nx && segs[i].y === ny) return false;
+          }
+        }
+        return true;
+      }
+
+      pickSafeDirection(candidates) {
+        for (let i = 0; i < candidates.length; i++) {
+          if (this.isSafeStep(candidates[i])) return candidates[i];
+        }
+        return candidates[0] || null;
+      }
+
+      /** 根據目標像素座標與蛇頭位置計算最佳轉向方向 */
+      resolveDirectionToward(tx, ty, { allowOppositeFallback = false, isHover = false } = {}) {
+        if (!this.sim.segments.length) return { dir: null, reached: false };
+        const head = this.sim.segments[0];
+        const headPx = this.rendererBridge.gridToPixel(head.x, head.y);
+        const cell = this.rendererBridge.cellSize || 24;
+        const dx = tx - headPx.x;
+        const dy = ty - headPx.y;
+        const dist = Math.hypot(dx, dy);
+
+        const stopRadius = cell * (isHover ? GAME_CONFIG.MOUSE_REACHED_CELLS : GAME_CONFIG.MOUSE_DEADZONE_CELLS);
+        if (dist < stopRadius) {
+          return { dir: null, reached: isHover };
+        }
+
+        const refDir = (!isHover && this.sim.inputQueue.length > 0)
+          ? this.sim.inputQueue[this.sim.inputQueue.length - 1]
+          : this.sim.direction;
+
+        const horizontalMajor = Math.abs(dx) >= Math.abs(dy);
+        const primary = horizontalMajor
+          ? (dx > 0 ? 'RIGHT' : 'LEFT')
+          : (dy > 0 ? 'DOWN' : 'UP');
+
+        if (primary === refDir.name) {
+          return { dir: null, reached: false };
+        }
+
+        let chosen = null;
+        if (primary !== refDir.opposite) {
+          chosen = primary;
+        } else if (allowOppositeFallback) {
+          // 點擊正後方時自動往較安全且遠離邊界的垂直側迴轉
+          const perpCandidates = horizontalMajor
+            ? (dy >= 0 ? ['DOWN', 'UP'] : ['UP', 'DOWN'])
+            : (dx >= 0 ? ['RIGHT', 'LEFT'] : ['LEFT', 'RIGHT']);
+
+          if ((horizontalMajor && Math.abs(dy) < 4) || (!horizontalMajor && Math.abs(dx) < 4)) {
+            if (horizontalMajor) {
+              perpCandidates[0] = head.y < this.sim.rows / 2 ? 'DOWN' : 'UP';
+              perpCandidates[1] = perpCandidates[0] === 'DOWN' ? 'UP' : 'DOWN';
+            } else {
+              perpCandidates[0] = head.x < this.sim.cols / 2 ? 'RIGHT' : 'LEFT';
+              perpCandidates[1] = perpCandidates[0] === 'RIGHT' ? 'LEFT' : 'RIGHT';
+            }
+          }
+          chosen = this.pickSafeDirection(perpCandidates);
+        } else if (isHover) {
+          const perpOffset = horizontalMajor ? Math.abs(dy) : Math.abs(dx);
+          if (perpOffset >= cell * 0.45) {
+            const perp = horizontalMajor
+              ? (dy > 0 ? 'DOWN' : 'UP')
+              : (dx > 0 ? 'RIGHT' : 'LEFT');
+            if (perp !== refDir.name && perp !== refDir.opposite && this.isSafeStep(perp)) {
+              chosen = perp;
+            }
+          }
+        }
+
+        return { dir: chosen, reached: false };
+      }
+
+      /** 持續追蹤滑鼠懸停目標並即時更新待執行轉向 */
+      updateMouseFollow(fromMoveEvent = false) {
+        if (this.sim.state !== GAME_STATE.PLAYING) return;
+        if (GAME_CONFIG.MOUSE_MODE !== 'FOLLOW') return;
+        if (this.lastInputMethod !== 'mouse' || !this.mouseTargetActive || !this.mouseTarget || this.isSwiping) {
+          return;
+        }
+        if (this.sim.inputQueue.length > 0 && !this.hoverQueued) return;
+
+        const { dir, reached } = this.resolveDirectionToward(this.mouseTarget.x, this.mouseTarget.y, {
+          allowOppositeFallback: false,
+          isHover: true
+        });
+
+        if (reached) {
+          this.mouseTargetActive = false;
+          this.rendererBridge.setCursorTarget(null);
+          return;
+        }
+
+        if (dir) {
+          if (this.hoverQueued && this.sim.inputQueue.length > 0) {
+            if (dir !== this.sim.direction.opposite && dir !== this.sim.direction.name) {
+              this.sim.inputQueue[0] = DIRECTIONS[dir];
+            }
+          } else if (this.sim.inputQueue.length === 0 && this.sim.queueDirection(dir)) {
+            this.hoverQueued = true;
+          }
+        } else if (fromMoveEvent && this.hoverQueued && this.sim.inputQueue.length > 0) {
+          this.sim.inputQueue.length = 0;
+          this.hoverQueued = false;
+        }
+      }
+
+      handleKeyboard() {
+        // 方向控制
+        for (let i = 0; i < this.keyMap.length; i++) {
+          if (Phaser.Input.Keyboard.JustDown(this.keyMap[i].key())) {
+            this.audio.unlock();
+            this.lastInputMethod = 'keyboard';
+            this.mouseTargetActive = false;
+            this.hoverQueued = false;
+            this.rendererBridge.setCursorTarget(null);
+            if (this.sim.state === GAME_STATE.MENU) {
+              this.ui.startGame();
+              this.sim.queueDirection(this.keyMap[i].dir);
+              return;
+            }
+            this.sim.queueDirection(this.keyMap[i].dir);
+          }
+        }
+
+        // 暫停 / 繼續 / 快速開始或重開
+        if (Phaser.Input.Keyboard.JustDown(this.keySpace)) {
+          this.audio.unlock();
+          if (this.sim.state === GAME_STATE.MENU || this.sim.state === GAME_STATE.GAME_OVER || this.sim.state === GAME_STATE.VICTORY) {
+            this.ui.startGame();
+          } else if (this.sim.state === GAME_STATE.PLAYING || this.sim.state === GAME_STATE.PAUSED) {
+            this.ui.togglePause();
+          }
+        }
+
+        if (Phaser.Input.Keyboard.JustDown(this.keyEnter)) {
+          this.audio.unlock();
+          if (this.sim.state === GAME_STATE.MENU || this.sim.state === GAME_STATE.GAME_OVER || this.sim.state === GAME_STATE.VICTORY) {
+            this.ui.startGame();
+          }
+        }
+
+        if (Phaser.Input.Keyboard.JustDown(this.keyP)) {
+          this.audio.unlock();
+          this.ui.togglePause();
+        }
+
+        if (Phaser.Input.Keyboard.JustDown(this.keyR)) {
+          this.audio.unlock();
+          if (this.sim.state !== GAME_STATE.MENU) {
+            this.ui.startGame();
+          }
+        }
+      }
+
+      /** Phaser 主幀循環：推進模擬狀態 → 同步呼叫 PixiJS 渲染 */
+      update(time, delta) {
+        this.handleKeyboard();
+        this.updateMouseFollow(false);
+        this.sim.update(delta);
+        const snapshot = this.sim.getSnapshot();
+        this.rendererBridge.updateAndRender(snapshot, delta);
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 8. UIController — 管理所有 HUD 顯示、按鈕互動、設定面板與覆蓋層轉場
+     * =========================================================================
+     */
+    class UIController {
+      constructor(config, simulation, audio, eventBus, pixiRenderer) {
+        this.config = config;
+        this.sim = simulation;
+        this.audio = audio;
+        this.bus = eventBus;
+        this.pixi = pixiRenderer;
+
+        this.pausedBySettings = false;
+        this.pendingGridSize = config.GRID_COLS;
+        this.pendingMouseMode = config.MOUSE_MODE;
+        this.pendingAiCount = config.AI_SNAKE_COUNT;
+        this.dpadVisible = false;
+
+        this.cacheDOM();
+        this.loadPreferences();
+        this.bindDOMEvents();
+        this.bindBusEvents();
+        this.updateSettingsDisplay();
+        this.syncHUD();
+        this.syncOverlayState();
+      }
+
+      cacheDOM() {
+        this.stageWrapper = document.getElementById('stage-wrapper');
+        this.stageGridLabel = document.getElementById('stage-grid-label');
+        this.stageKillsLabel = document.getElementById('stage-kills-label');
+        this.newRecordToast = document.getElementById('new-record-toast');
+
+        this.hudScore = document.getElementById('hud-score');
+        this.hudBest = document.getElementById('hud-best');
+        this.hudLength = document.getElementById('hud-length');
+        this.hudLevel = document.getElementById('hud-level');
+        this.hudSpeedBar = document.getElementById('hud-speed-bar');
+        this.hudTps = document.getElementById('hud-tps');
+
+        this.overlayMenu = document.getElementById('overlay-menu');
+        this.menuGridInfo = document.getElementById('menu-grid-info');
+        this.menuSpeedInfo = document.getElementById('menu-speed-info');
+        this.menuAiInfo = document.getElementById('menu-ai-info');
+        this.overlayPause = document.getElementById('overlay-pause');
+        this.overlayGameOver = document.getElementById('overlay-gameover');
+        this.overlaySettings = document.getElementById('overlay-settings');
+
+        this.goBadge = document.getElementById('go-badge');
+        this.goTitle = document.getElementById('go-title');
+        this.goReason = document.getElementById('go-reason');
+        this.goScore = document.getElementById('go-score');
+        this.goBest = document.getElementById('go-best');
+        this.goMeta = document.getElementById('go-meta');
+        this.goTime = document.getElementById('go-time');
+        this.goNewRecordBanner = document.getElementById('go-new-record-banner');
+
+        this.btnStart = document.getElementById('btn-start');
+        this.btnResume = document.getElementById('btn-resume');
+        this.btnPauseRestart = document.getElementById('btn-pause-restart');
+        this.btnRetry = document.getElementById('btn-retry');
+        this.btnPause = document.getElementById('btn-pause');
+        this.iconPause = document.getElementById('icon-pause');
+        this.iconPlay = document.getElementById('icon-play');
+        this.btnRestart = document.getElementById('btn-restart');
+        this.btnSound = document.getElementById('btn-sound');
+        this.iconSoundOn = document.getElementById('icon-sound-on');
+        this.iconSoundOff = document.getElementById('icon-sound-off');
+        this.btnDpadToggle = document.getElementById('btn-dpad-toggle');
+        this.btnMouseMode = document.getElementById('btn-mouse-mode');
+        this.touchDpad = document.getElementById('touch-dpad');
+
+        this.btnSettings = document.getElementById('btn-settings');
+        this.btnSettingsClose = document.getElementById('btn-settings-close');
+        this.btnSettingsApply = document.getElementById('btn-settings-apply');
+        this.btnResetBest = document.getElementById('btn-reset-best');
+        this.cfgGridVal = document.getElementById('cfg-grid-val');
+        this.cfgGridButtons = document.querySelectorAll('#cfg-grid-buttons button');
+        this.cfgSpeedVal = document.getElementById('cfg-speed-val');
+        this.cfgSpeedRange = document.getElementById('cfg-speed-range');
+        this.cfgMouseVal = document.getElementById('cfg-mouse-val');
+        this.cfgMouseButtons = document.querySelectorAll('#cfg-mouse-buttons button');
+        this.cfgAiVal = document.getElementById('cfg-ai-val');
+        this.cfgAiButtons = document.querySelectorAll('#cfg-ai-buttons button');
+      }
+
+      loadPreferences() {
+        const prefs = StorageService.getPrefs();
+        if (prefs) {
+          if (Number.isFinite(prefs.gridSize) && prefs.gridSize >= 12 && prefs.gridSize <= 32) {
+            this.config.GRID_COLS = prefs.gridSize;
+            this.config.GRID_ROWS = prefs.gridSize;
+            this.pendingGridSize = prefs.gridSize;
+          }
+          if (Number.isFinite(prefs.initialSpeed) && prefs.initialSpeed >= 4 && prefs.initialSpeed <= 11) {
+            this.config.INITIAL_SPEED_TPS = prefs.initialSpeed;
+          }
+          if (typeof prefs.soundEnabled === 'boolean') {
+            this.audio.setEnabled(prefs.soundEnabled);
+            this.updateSoundButton();
+          }
+          if (prefs.mouseMode === 'FOLLOW' || prefs.mouseMode === 'SWIPE') {
+            this.config.MOUSE_MODE = prefs.mouseMode;
+            this.pendingMouseMode = prefs.mouseMode;
+          }
+          if (Number.isFinite(prefs.aiCount) && prefs.aiCount >= 0 && prefs.aiCount <= 6) {
+            this.config.AI_SNAKE_COUNT = prefs.aiCount;
+            this.pendingAiCount = prefs.aiCount;
+          }
+          this.sim.reset(GAME_STATE.MENU);
+        }
+        this.updateMouseModeButton();
+        this.cfgSpeedRange.value = String(this.config.INITIAL_SPEED_TPS);
+      }
+
+      savePreferences() {
+        StorageService.savePrefs({
+          gridSize: this.config.GRID_COLS,
+          initialSpeed: this.config.INITIAL_SPEED_TPS,
+          soundEnabled: this.audio.enabled,
+          mouseMode: this.config.MOUSE_MODE,
+          aiCount: this.config.AI_SNAKE_COUNT
+        });
+      }
+
+      setDpadVisible(visible) {
+        this.dpadVisible = Boolean(visible);
+        this.touchDpad.classList.toggle('hidden', !this.dpadVisible);
+        this.touchDpad.classList.toggle('flex', this.dpadVisible);
+        this.stageWrapper.classList.toggle('has-dpad', this.dpadVisible);
+        this.btnDpadToggle.classList.toggle('active', this.dpadVisible);
+        window.dispatchEvent(new Event('resize'));
+      }
+
+      bindDOMEvents() {
+        this.btnStart.addEventListener('click', () => this.startGame());
+        this.btnResume.addEventListener('click', () => this.togglePause());
+        this.btnPauseRestart.addEventListener('click', () => this.startGame());
+        this.btnRetry.addEventListener('click', () => this.startGame());
+        this.btnPause.addEventListener('click', () => this.togglePause());
+        this.btnRestart.addEventListener('click', () => this.startGame());
+
+        this.btnSound.addEventListener('click', () => {
+          this.audio.unlock();
+          this.audio.setEnabled(!this.audio.enabled);
+          this.updateSoundButton();
+          this.savePreferences();
+        });
+
+        this.btnDpadToggle.addEventListener('click', () => {
+          this.setDpadVisible(!this.dpadVisible);
+        });
+
+        if (this.btnMouseMode) {
+          this.btnMouseMode.addEventListener('click', () => {
+            const nextMode = this.config.MOUSE_MODE === 'FOLLOW' ? 'SWIPE' : 'FOLLOW';
+            this.config.MOUSE_MODE = nextMode;
+            this.pendingMouseMode = nextMode;
+            this.updateMouseModeButton();
+            this.updateSettingsDisplay();
+            this.savePreferences();
+            this.bus.emit('config:mouse_mode', nextMode);
+          });
+        }
+
+        // 虛擬方向鍵事件（支援 touchstart 與 mousedown）
+        this.touchDpad.querySelectorAll('.dpad-btn').forEach((btn) => {
+          const trigger = (e) => {
+            e.preventDefault();
+            this.audio.unlock();
+            const dir = btn.dataset.dir;
+            if (this.sim.state === GAME_STATE.MENU) {
+              this.startGame();
+            }
+            this.bus.emit('input:manual');
+            this.sim.queueDirection(dir);
+          };
+          btn.addEventListener('touchstart', trigger, { passive: false });
+          btn.addEventListener('mousedown', trigger);
+        });
+
+        // 設定面板控制
+        this.btnSettings.addEventListener('click', () => this.openSettings());
+        this.btnSettingsClose.addEventListener('click', () => this.closeSettings());
+
+        this.cfgGridButtons.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.pendingGridSize = parseInt(btn.dataset.grid, 10);
+            this.updateSettingsDisplay();
+          });
+        });
+
+        this.cfgSpeedRange.addEventListener('input', () => {
+          this.cfgSpeedVal.textContent = `${Number(this.cfgSpeedRange.value).toFixed(1)} 格/秒`;
+        });
+
+        this.cfgMouseButtons.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.pendingMouseMode = btn.dataset.mouse;
+            this.updateSettingsDisplay();
+          });
+        });
+
+        this.cfgAiButtons.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.pendingAiCount = parseInt(btn.dataset.ai, 10);
+            this.updateSettingsDisplay();
+          });
+        });
+
+        this.btnSettingsApply.addEventListener('click', () => {
+          this.config.GRID_COLS = this.pendingGridSize;
+          this.config.GRID_ROWS = this.pendingGridSize;
+          this.config.INITIAL_SPEED_TPS = parseFloat(this.cfgSpeedRange.value);
+          this.config.MOUSE_MODE = this.pendingMouseMode;
+          this.config.AI_SNAKE_COUNT = this.pendingAiCount;
+          this.updateMouseModeButton();
+          this.bus.emit('config:mouse_mode', this.config.MOUSE_MODE);
+          this.savePreferences();
+          this.closeSettings(true);
+          this.startGame();
+        });
+
+        this.btnResetBest.addEventListener('click', () => {
+          StorageService.clearBestScore();
+          this.sim.bestScore = 0;
+          this.syncHUD();
+          this.newRecordToast.classList.add('opacity-0');
+        });
+
+        // 切換分頁時自動暫停遊戲
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden && this.sim.state === GAME_STATE.PLAYING) {
+            this.sim.state = GAME_STATE.PAUSED;
+            this.syncOverlayState();
+            this.syncPauseIcon();
+          }
+        });
+      }
+
+      bindBusEvents() {
+        this.bus.on('snake:turn', () => {
+          this.audio.playTurn();
+        });
+
+        this.bus.on('food:eat', (payload) => {
+          this.audio.playEat(payload.level);
+          this.syncHUD(true);
+        });
+
+        this.bus.on('enemy:eaten', () => {
+          this.audio.playKill();
+          this.syncHUD(true);
+        });
+
+        this.bus.on('enemy:die', () => {
+          this.audio.playEnemyDie();
+        });
+
+        this.bus.on('level:up', () => {
+          this.audio.playLevelUp();
+          this.syncHUD();
+        });
+
+        this.bus.on('record:new', () => {
+          this.audio.playNewRecord();
+          this.newRecordToast.classList.remove('opacity-0');
+        });
+
+        this.bus.on('snake:die', () => {
+          this.audio.playGameOver();
+          this.stageWrapper.classList.add('state-gameover');
+        });
+
+        this.bus.on('game:over', (summary) => {
+          this.showEndScreen(summary, false);
+        });
+
+        this.bus.on('game:victory', (summary) => {
+          this.audio.playVictory();
+          this.showEndScreen(summary, true);
+        });
+      }
+
+      updateSoundButton() {
+        const on = this.audio.enabled;
+        this.iconSoundOn.classList.toggle('hidden', !on);
+        this.iconSoundOff.classList.toggle('hidden', on);
+        this.btnSound.classList.toggle('active', on);
+      }
+
+      updateMouseModeButton() {
+        if (!this.btnMouseMode) return;
+        const isFollow = this.config.MOUSE_MODE === 'FOLLOW';
+        this.btnMouseMode.classList.toggle('active', isFollow);
+        this.btnMouseMode.title = isFollow
+          ? '滑鼠跟隨模式：開啟（移動游標即可控制）'
+          : '滑鼠跟隨模式：關閉（僅點擊與拖曳）';
+      }
+
+      updateSettingsDisplay() {
+        this.cfgGridVal.textContent = `${this.pendingGridSize} × ${this.pendingGridSize}`;
+        this.cfgSpeedVal.textContent = `${Number(this.cfgSpeedRange.value).toFixed(1)} 格/秒`;
+        this.cfgGridButtons.forEach((btn) => {
+          const isSelected = parseInt(btn.dataset.grid, 10) === this.pendingGridSize;
+          btn.classList.toggle('active', isSelected);
+        });
+        this.cfgMouseVal.textContent = this.pendingMouseMode === 'FOLLOW' ? '游標跟隨' : '僅點擊 / 拖曳';
+        this.cfgMouseButtons.forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.mouse === this.pendingMouseMode);
+        });
+        this.cfgAiVal.textContent = this.pendingAiCount > 0 ? `${this.pendingAiCount} 隻` : '關閉';
+        this.cfgAiButtons.forEach((btn) => {
+          btn.classList.toggle('active', parseInt(btn.dataset.ai, 10) === this.pendingAiCount);
+        });
+        this.menuGridInfo.textContent = `${this.config.GRID_COLS} × ${this.config.GRID_ROWS}`;
+        this.menuSpeedInfo.textContent = `${this.config.INITIAL_SPEED_TPS.toFixed(1)} 格/秒`;
+        this.menuAiInfo.textContent = this.config.AI_SNAKE_COUNT > 0 ? `${this.config.AI_SNAKE_COUNT} 隻` : '單人';
+        this.stageGridLabel.textContent = `GRID ${this.config.GRID_COLS}×${this.config.GRID_ROWS}`;
+      }
+
+      openSettings() {
+        this.audio.unlock();
+        if (this.sim.state === GAME_STATE.PLAYING) {
+          this.sim.state = GAME_STATE.PAUSED;
+          this.pausedBySettings = true;
+          this.syncPauseIcon();
+        } else {
+          this.pausedBySettings = false;
+        }
+        this.pendingGridSize = this.config.GRID_COLS;
+        this.pendingMouseMode = this.config.MOUSE_MODE;
+        this.pendingAiCount = this.config.AI_SNAKE_COUNT;
+        this.cfgSpeedRange.value = String(this.config.INITIAL_SPEED_TPS);
+        this.updateSettingsDisplay();
+        this.overlaySettings.classList.add('visible');
+      }
+
+      closeSettings(skipResume = false) {
+        this.overlaySettings.classList.remove('visible');
+        if (!skipResume && this.pausedBySettings && this.sim.state === GAME_STATE.PAUSED) {
+          this.sim.state = GAME_STATE.PLAYING;
+          this.syncPauseIcon();
+        }
+        this.pausedBySettings = false;
+        this.syncOverlayState();
+      }
+
+      startGame() {
+        this.audio.unlock();
+        this.audio.playStart();
+        this.overlaySettings.classList.remove('visible');
+        this.stageWrapper.classList.remove('state-gameover');
+        this.newRecordToast.classList.add('opacity-0');
+        this.pausedBySettings = false;
+
+        this.sim.reset(GAME_STATE.PLAYING);
+        this.bus.emit('game:reset');
+        this.updateSettingsDisplay();
+        this.syncHUD();
+        this.syncOverlayState();
+        this.syncPauseIcon();
+      }
+
+      togglePause() {
+        if (this.overlaySettings.classList.contains('visible')) {
+          this.closeSettings();
+          return;
+        }
+        if (this.sim.state === GAME_STATE.PLAYING) {
+          this.sim.state = GAME_STATE.PAUSED;
+          this.audio.playPause(true);
+        } else if (this.sim.state === GAME_STATE.PAUSED) {
+          this.sim.state = GAME_STATE.PLAYING;
+          this.audio.playPause(false);
+        }
+        this.syncOverlayState();
+        this.syncPauseIcon();
+      }
+
+      showEndScreen(summary, isVictory) {
+        const totalSec = Math.floor(summary.elapsedMs / 1000);
+        const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+        const ss = String(totalSec % 60).padStart(2, '0');
+
+        this.goBadge.textContent = isVictory ? 'SYSTEM CLEARED' : 'SIGNAL LOST';
+        this.goBadge.className = isVictory
+          ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-400/15 border border-cyan-400/45 text-[10px] font-mono-tech tracking-widest text-cyan-300'
+          : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-pink-500/15 border border-pink-500/45 text-[10px] font-mono-tech tracking-widest text-pink-300';
+
+        this.goTitle.textContent = isVictory ? 'PERFECT CLEAR!' : 'GAME OVER';
+        this.goReason.textContent = isVictory ? '已佔滿全場網格，達成完美能量迴路！' : summary.reason;
+        this.goScore.textContent = String(summary.score);
+        this.goBest.textContent = String(summary.bestScore);
+        this.goMeta.textContent = `${summary.length} / ${summary.kills || 0} / LV.${summary.level}`;
+        this.goTime.textContent = `${mm}:${ss}`;
+        this.goNewRecordBanner.classList.toggle('hidden', !summary.newRecord);
+
+        this.syncHUD();
+        this.syncOverlayState();
+      }
+
+      syncOverlayState() {
+        const st = this.sim.state;
+        this.overlayMenu.classList.toggle('visible', st === GAME_STATE.MENU);
+        this.overlayPause.classList.toggle('visible', st === GAME_STATE.PAUSED && !this.overlaySettings.classList.contains('visible'));
+        this.overlayGameOver.classList.toggle('visible', st === GAME_STATE.GAME_OVER || st === GAME_STATE.VICTORY);
+      }
+
+      syncPauseIcon() {
+        const isPaused = this.sim.state === GAME_STATE.PAUSED;
+        this.iconPause.classList.toggle('hidden', isPaused);
+        this.iconPlay.classList.toggle('hidden', !isPaused);
+      }
+
+      syncHUD(bumpScore = false) {
+        this.hudScore.textContent = String(this.sim.score);
+        this.hudBest.textContent = String(this.sim.bestScore);
+        this.hudLength.textContent = String(this.sim.segments.length);
+        this.hudLevel.textContent = `LV.${this.sim.level}`;
+
+        if (this.stageKillsLabel) {
+          const showKills = this.config.AI_SNAKE_COUNT > 0 || this.sim.kills > 0;
+          this.stageKillsLabel.classList.toggle('hidden', !showKills);
+          this.stageKillsLabel.textContent = `KO ${this.sim.kills}`;
+        }
+
+        const tps = this.sim.getSpeedTps();
+        this.hudTps.textContent = tps.toFixed(1);
+        const speedRatio = Math.max(
+          0.08,
+          Math.min(1, (tps - this.config.INITIAL_SPEED_TPS) / Math.max(1, this.config.MAX_SPEED_TPS - this.config.INITIAL_SPEED_TPS))
+        );
+        this.hudSpeedBar.style.width = `${Math.round(12 + speedRatio * 88)}%`;
+
+        if (bumpScore) {
+          this.hudScore.classList.remove('score-bump');
+          void this.hudScore.offsetWidth; // 觸發重排以重播彈跳動畫
+          this.hudScore.classList.add('score-bump');
+        }
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 9. Bootstrap — 啟動 Phaser + PixiJS 協作架構與響應式監聽
+     * =========================================================================
+     */
+    function showFatalError(msg) {
+      const el = document.getElementById('overlay-error');
+      const text = document.getElementById('error-message');
+      if (text) text.textContent = msg;
+      if (el) el.classList.add('visible');
+    }
+
+    function preventDefaultGameKeys(e) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', ' '].includes(e.key)) {
+        if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+          return;
+        }
+        e.preventDefault();
+      }
+    }
+
+    window.addEventListener('keydown', preventDefaultGameKeys, { passive: false });
+
+    window.onload = function () {
+      try {
+        if (typeof window.Phaser === 'undefined' || typeof window.PIXI === 'undefined') {
+          showFatalError('無法載入 Phaser 或 PixiJS 函式庫，請確認網路連線後重新整理頁面。');
+          return;
+        }
+
+        const pixiContainer = document.getElementById('pixi-layer');
+        const phaserContainer = document.getElementById('phaser-layer');
+        const stageWrapper = document.getElementById('stage-wrapper');
+
+        const eventBus = new EventBus();
+        const audioEngine = new AudioEngine();
+        const simulation = new SnakeSimulation(GAME_CONFIG, eventBus);
+        const pixiRenderer = new PixiRenderer(pixiContainer, GAME_CONFIG, eventBus);
+        const uiController = new UIController(GAME_CONFIG, simulation, audioEngine, eventBus, pixiRenderer);
+
+        const initialRect = stageWrapper.getBoundingClientRect();
+        const initW = Math.max(240, Math.floor(initialRect.width || 480));
+        const initH = Math.max(240, Math.floor(initialRect.height || 480));
+        pixiRenderer.resize(initW, initH);
+
+        // 直接實例化場景並注入依賴，避免 Phaser 自動啟動空參數場景造成 this.bus 為 undefined
+        const snakeScene = new SnakeGameScene({
+          simulation,
+          pixiRenderer,
+          eventBus,
+          audio: audioEngine,
+          ui: uiController
+        });
+
+        // 啟動 Phaser 遊戲引擎（透明覆蓋畫布，專職場景架構、輸入控制與主循環）
+        const phaserConfig = {
+          type: window.Phaser.CANVAS,
+          parent: phaserContainer,
+          width: initW,
+          height: initH,
+          transparent: true,
+          clearBeforeRender: false,
+          banner: false,
+          audio: { noAudio: true },
+          input: {
+            keyboard: { target: window },
+            touch: { capture: true }
+          },
+          scene: [snakeScene]
+        };
+
+        const phaserGame = new window.Phaser.Game(phaserConfig);
+
+        // 同步更新 PixiJS 與 Phaser 畫布尺寸（支援視窗旋轉與行動裝置縮放）
+        const syncResize = () => {
+          const rect = stageWrapper.getBoundingClientRect();
+          const w = Math.max(200, Math.floor(rect.width));
+          const h = Math.max(200, Math.floor(rect.height));
+          pixiRenderer.resize(w, h);
+          if (phaserGame.scale) {
+            phaserGame.scale.resize(w, h);
+          }
+        };
+
+        window.addEventListener('resize', syncResize);
+        if (typeof ResizeObserver !== 'undefined') {
+          const ro = new ResizeObserver(() => syncResize());
+          ro.observe(stageWrapper);
+        }
+        syncResize();
+      } catch (err) {
+        console.error('Snake Game Bootstrap Error:', err);
+        showFatalError(`發生未預期錯誤：${err.message || err}`);
+      }
+    };
+  </script>
+</body>
+</html>
